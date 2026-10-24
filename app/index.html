@@ -57,6 +57,18 @@
     background: #222;
     color: #fff;
   }
+  #previewBadge {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    pointer-events: none;
+    font-size: 14px;
+    background: #ffe9a8;
+    color: #5a4300;
+    border-radius: 8px;
+    padding: 4px 10px;
+  }
+  #previewBadge[hidden] { display: none; }
   #portrait {
     display: none;
     position: absolute;
@@ -84,6 +96,8 @@
 </div>
 
 <button id="clear" type="button">지우기</button>
+
+<div id="previewBadge" hidden>미리보기 모드 · 마우스 = 펜</div>
 
 <div id="portrait">아이패드를 가로로 돌려주세요 ↻</div>
 
@@ -118,19 +132,28 @@
   resize();
 
   // ---- 입력 종류 ----
+  // preview.html에서 열면(?preview=1) 마우스를 펜처럼 다룬다
+  const isPreview = new URLSearchParams(location.search).get('preview') === '1';
+  if (isPreview) document.getElementById('previewBadge').hidden = false;
+
   function kindOf(e) {
+    if (isPreview && e.pointerType === 'mouse') return 'pen';
     return COLORS[e.pointerType] ? e.pointerType : 'mouse';
   }
 
+  function pressureOf(e) {
+    return (isPreview && e.pointerType === 'mouse') ? 0.5 : e.pressure;
+  }
+
   function lineWidth(kind, e) {
-    if (kind === 'pen') return 1 + e.pressure * 8; // 누르는 힘에 따라 굵기
+    if (kind === 'pen') return 1 + pressureOf(e) * 8; // 누르는 힘에 따라 굵기
     if (kind === 'touch') return 6;
     return 4;
   }
 
   function showInput(kind, e) {
     let text = LABELS[kind];
-    if (kind === 'pen') text += ` (압력 ${e.pressure.toFixed(2)})`;
+    if (kind === 'pen') text += ` (압력 ${pressureOf(e).toFixed(2)})`;
     document.getElementById('input').textContent = text;
   }
 

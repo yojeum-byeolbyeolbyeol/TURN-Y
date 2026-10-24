@@ -35,6 +35,7 @@
 ```
 turny/
   CLAUDE.md
+  preview.html          ← PC에서 아이패드 크기로 앱 보기, 더블클릭으로 연다 (A)
   app/index.html        ← 본 앱 (A)
   convert/character.js  ← makeCharacter 함수 (B)
   convert/lab.html      ← 변환 실험실 페이지 (B)
