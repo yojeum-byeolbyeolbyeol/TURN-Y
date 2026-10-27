@@ -4,14 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>TURN'Y 아이패드 테스트</title>
+<title>TURN'Y</title>
 <style>
   html, body {
     margin: 0;
     height: 100%;
     overflow: hidden;
     overscroll-behavior: none;   /* 당겨서 새로고침 막기 */
-    background: #fff;
   }
   body {
     position: fixed;             /* 화면이 밀리거나 스크롤되지 않게 고정 */
@@ -22,8 +21,70 @@
     -webkit-touch-callout: none; /* 길게 누르면 뜨는 메뉴 막기 */
     font-family: -apple-system, system-ui, sans-serif;
     color: #222;
+    background: #f3efe6;
   }
-  canvas {
+  button {
+    font: inherit;
+    color: inherit;
+    border: 0;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.35; cursor: default; }
+  [hidden] { display: none !important; }
+
+  .screen {
+    position: absolute;
+    inset: 0;
+    display: flex;
+  }
+
+  /* ---- 벨 번호 화면 ---- */
+  #screen-bell {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+  #screen-bell h1 { margin: 0; font-size: 36px; }
+  #bellDisplay {
+    min-width: 200px;
+    height: 88px;
+    line-height: 88px;
+    font-size: 64px;
+    font-weight: 700;
+    text-align: center;
+    background: #fff;
+    border-radius: 20px;
+  }
+  .hint { font-size: 18px; color: #666; }
+  #keypad {
+    display: grid;
+    grid-template-columns: repeat(3, 104px);
+    gap: 12px;
+    margin-top: 8px;
+  }
+  #keypad button {
+    height: 80px;
+    font-size: 36px;
+    font-weight: 700;
+    background: #fff;
+    border-radius: 18px;
+    box-shadow: 0 2px 0 rgba(0, 0, 0, 0.12);
+  }
+  #keypad button[data-key="back"] { font-size: 28px; }
+  #keypad button[data-key="ok"] { background: #2e7d32; color: #fff; font-size: 28px; }
+
+  /* ---- 그림 화면 ---- */
+  #screen-draw { padding: 12px; gap: 12px; box-sizing: border-box; }
+  #paper {
+    flex: 1;
+    position: relative;
+    background: #fff;            /* 화면에서만 흰 종이로 보인다. 캔버스는 투명 */
+    border-radius: 16px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+    overflow: hidden;
+  }
+  #pad {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -31,32 +92,120 @@
     display: block;
     touch-action: none;
   }
-  #info {
+  #bellTag {
     position: absolute;
-    top: 16px;
-    left: 16px;
-    pointer-events: none;        /* 글씨 위에서도 그릴 수 있게 */
-    background: rgba(255, 255, 255, 0.85);
-    border-radius: 12px;
-    padding: 12px 16px;
-    line-height: 1.4;
-  }
-  #size { font-size: 40px; font-weight: 700; }
-  #detail { font-size: 20px; color: #555; }
-  #input { font-size: 32px; font-weight: 700; margin-top: 8px; }
-  #ignored { font-size: 20px; color: #555; }
-  #clear {
-    position: absolute;
-    top: 16px;
-    right: 16px;
-    min-width: 96px;
-    min-height: 64px;
+    top: 10px;
+    left: 12px;
+    pointer-events: none;
     font-size: 22px;
-    border: 0;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.85);
+    border-radius: 10px;
+    padding: 4px 10px;
+  }
+  #tools {
+    width: 176px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .label { font-size: 14px; color: #555; margin-top: 4px; }
+  .grid3 {
+    display: grid;
+    grid-template-columns: repeat(3, 52px);
+    gap: 10px;
+  }
+  .tool {
+    width: 52px;
+    height: 52px;
+    padding: 0;
     border-radius: 14px;
+    background: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    line-height: 1;
+  }
+  .tool small { font-size: 11px; margin-top: 3px; white-space: nowrap; letter-spacing: -0.5px; }
+  .tool[aria-pressed="true"] { box-shadow: 0 0 0 3px #f3efe6, 0 0 0 6px #1e6fff; }
+  .color { border-radius: 50%; }
+  .dot { display: block; border-radius: 50%; background: #222; }
+  #done {
+    margin-top: auto;
+    height: 72px;
+    border-radius: 16px;
+    background: #2e7d32;
+    color: #fff;
+    font-size: 26px;
+    font-weight: 700;
+  }
+
+  /* ---- 완성 화면 ---- */
+  #screen-done {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+  }
+  #screen-done h1 { margin: 0; font-size: 40px; }
+  #doneBell { font-size: 24px; font-weight: 700; }
+  #result canvas {
+    display: block;
+    max-width: 60vw;
+    max-height: 55vh;
+    background: #fff;
+    border-radius: 16px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  }
+  #restart {
+    min-width: 200px;
+    height: 64px;
+    border-radius: 16px;
     background: #222;
     color: #fff;
+    font-size: 24px;
   }
+
+  /* ---- 확인 창, 알림 ---- */
+  #dialog {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #dialog .box {
+    background: #fff;
+    border-radius: 20px;
+    padding: 32px;
+    text-align: center;
+  }
+  #dialogText { margin: 0 0 24px; font-size: 30px; font-weight: 700; }
+  #dialog .row { display: flex; gap: 16px; justify-content: center; }
+  #dialog button {
+    min-width: 160px;
+    height: 64px;
+    border-radius: 16px;
+    font-size: 22px;
+  }
+  #dialogNo { background: #e6e6e6; }
+  #dialogYes { background: #2e7d32; color: #fff; }
+  #toast {
+    position: absolute;
+    left: 50%;
+    bottom: 32px;
+    transform: translateX(-50%);
+    background: #222;
+    color: #fff;
+    font-size: 22px;
+    border-radius: 14px;
+    padding: 12px 20px;
+    pointer-events: none;
+  }
+
   #previewBadge {
     position: absolute;
     bottom: 12px;
@@ -68,7 +217,6 @@
     border-radius: 8px;
     padding: 4px 10px;
   }
-  #previewBadge[hidden] { display: none; }
   #portrait {
     display: none;
     position: absolute;
@@ -86,145 +234,374 @@
 </style>
 </head>
 <body>
-<canvas id="pad"></canvas>
 
-<div id="info">
-  <div id="size">-</div>
-  <div id="detail">-</div>
-  <div id="input">아직 입력 없음</div>
-  <div id="ignored">무시한 손바닥 터치: 0번</div>
+<!-- 1. 벨 번호 화면 -->
+<section id="screen-bell" class="screen">
+  <h1>🔔 벨 번호를 눌러주세요</h1>
+  <div id="bellDisplay">–</div>
+  <div class="hint">1번 ~ 20번</div>
+  <div id="keypad">
+    <button type="button" data-key="1">1</button>
+    <button type="button" data-key="2">2</button>
+    <button type="button" data-key="3">3</button>
+    <button type="button" data-key="4">4</button>
+    <button type="button" data-key="5">5</button>
+    <button type="button" data-key="6">6</button>
+    <button type="button" data-key="7">7</button>
+    <button type="button" data-key="8">8</button>
+    <button type="button" data-key="9">9</button>
+    <button type="button" data-key="back" aria-label="지우기">⌫</button>
+    <button type="button" data-key="0">0</button>
+    <button type="button" data-key="ok" id="bellOk" disabled>확인</button>
+  </div>
+</section>
+
+<!-- 2. 그림 화면 -->
+<section id="screen-draw" class="screen" hidden>
+  <div id="paper">
+    <canvas id="pad"></canvas>
+    <div id="bellTag">🔔 –번</div>
+  </div>
+  <div id="tools">
+    <div class="label">색</div>
+    <div id="colors" class="grid3"></div>
+    <div class="label">굵기</div>
+    <div id="sizes" class="grid3"></div>
+    <div class="label">도구</div>
+    <div class="grid3">
+      <button type="button" class="tool" id="eraser" aria-pressed="false">🧽<small>지우개</small></button>
+      <button type="button" class="tool" id="undo">↩️<small>되돌리기</small></button>
+      <button type="button" class="tool" id="clearAll">🗑️<small>전부</small></button>
+    </div>
+    <button type="button" id="done">✅ 완료</button>
+  </div>
+</section>
+
+<!-- 3. 완성 화면 -->
+<section id="screen-done" class="screen" hidden>
+  <h1>🎉 그림 완성!</h1>
+  <div id="doneBell"></div>
+  <div id="result"></div>
+  <button type="button" id="restart">처음으로</button>
+</section>
+
+<div id="dialog" hidden>
+  <div class="box">
+    <p id="dialogText"></p>
+    <div class="row">
+      <button type="button" id="dialogNo"></button>
+      <button type="button" id="dialogYes"></button>
+    </div>
+  </div>
 </div>
-
-<button id="clear" type="button">지우기</button>
-
+<div id="toast" hidden></div>
 <div id="previewBadge" hidden>미리보기 모드 · 마우스 = 펜</div>
-
 <div id="portrait">아이패드를 가로로 돌려주세요 ↻</div>
 
 <script>
-  const canvas = document.getElementById('pad');
-  const ctx = canvas.getContext('2d');
-
-  const COLORS = { pen: '#1e6fff', touch: '#ff8a00', mouse: '#888888' };
-  const LABELS = { pen: '✏️ 펜', touch: '👆 손가락', mouse: '🖱 마우스' };
+  const BELL_MAX = 20;
   const PALM_GRACE_MS = 500; // 펜을 뗀 뒤 이 시간 동안은 손가락 터치도 무시
+  const COLORS = [
+    { name: '검정', value: '#222222' },
+    { name: '빨강', value: '#e53935' },
+    { name: '주황', value: '#fb8c00' },
+    { name: '노랑', value: '#fdd835' },
+    { name: '초록', value: '#43a047' },
+    { name: '파랑', value: '#1e88e5' },
+    { name: '보라', value: '#8e24aa' },
+    { name: '갈색', value: '#8d6e63' },
+  ];
+  const SIZES = [
+    { name: '가늘게', px: 4 },
+    { name: '보통', px: 10 },
+    { name: '굵게', px: 20 },
+  ];
 
-  const strokes = new Map(); // pointerId → 그리는 중인 선 정보
-  let pensDown = 0;
-  let lastPenUp = 0;
-  let ignoredCount = 0;
-
-  // ---- 화면 크기 표시 + 캔버스 크기 맞추기 ----
-  function resize() {
-    const dpr = window.devicePixelRatio || 1;
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // 고해상도에서도 선이 선명하게
-
-    document.getElementById('size').textContent = `${w} × ${h}`;
-    document.getElementById('detail').textContent =
-      `픽셀 배율 ${dpr}배 · 실제 픽셀 ${canvas.width} × ${canvas.height}` +
-      ` · 기기 화면 ${screen.width} × ${screen.height}`;
-  }
-  window.addEventListener('resize', resize);
-  resize();
-
-  // ---- 입력 종류 ----
   // preview.html에서 열면(?preview=1) 마우스를 펜처럼 다룬다
   const isPreview = new URLSearchParams(location.search).get('preview') === '1';
   if (isPreview) document.getElementById('previewBadge').hidden = false;
 
-  function kindOf(e) {
-    if (isPreview && e.pointerType === 'mouse') return 'pen';
-    return COLORS[e.pointerType] ? e.pointerType : 'mouse';
+  const $ = (id) => document.getElementById(id);
+
+  let bellInput = '';
+  let tool = { color: COLORS[0].value, size: SIZES[1].px, eraser: false };
+  let strokes = [];          // 되돌리기를 위해 그린 선을 모두 기억한다
+  let finished = null;       // { bell, canvas } — 다음 단계에서 makeCharacter(canvas)에 넘긴다
+
+  // ---- 화면 전환 ----
+  function show(name) {
+    for (const s of document.querySelectorAll('.screen')) {
+      s.hidden = s.id !== 'screen-' + name;
+    }
+    if (name === 'draw') resizeCanvas();
   }
 
+  // ---- 1. 벨 번호 ----
+  function renderBell() {
+    $('bellDisplay').textContent = bellInput || '–';
+    $('bellOk').disabled = bellInput === '';
+  }
+
+  $('keypad').addEventListener('click', (e) => {
+    const key = e.target.closest('button')?.dataset.key;
+    if (!key) return;
+    if (key === 'back') {
+      bellInput = bellInput.slice(0, -1);
+    } else if (key === 'ok') {
+      if (bellInput) startDrawing();
+      return;
+    } else {
+      const next = bellInput + key;
+      const n = Number(next);
+      if (next[0] !== '0' && n >= 1 && n <= BELL_MAX) bellInput = next; // 0으로 시작하거나 20보다 크면 무시
+    }
+    renderBell();
+  });
+
+  function startDrawing() {
+    strokes = [];
+    $('bellTag').textContent = `🔔 ${bellInput}번`;
+    show('draw');
+  }
+
+  // ---- 2. 도구 ----
+  for (const c of COLORS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tool color';
+    b.style.background = c.value;
+    b.setAttribute('aria-label', c.name);
+    b.dataset.color = c.value;
+    $('colors').append(b);
+  }
+  for (const s of SIZES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tool';
+    b.setAttribute('aria-label', s.name);
+    b.dataset.size = s.px;
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.width = dot.style.height = Math.min(s.px + 2, 26) + 'px';
+    b.append(dot);
+    $('sizes').append(b);
+  }
+
+  function renderTools() {
+    for (const b of $('colors').children) {
+      b.setAttribute('aria-pressed', String(!tool.eraser && b.dataset.color === tool.color));
+    }
+    for (const b of $('sizes').children) {
+      b.setAttribute('aria-pressed', String(Number(b.dataset.size) === tool.size));
+    }
+    $('eraser').setAttribute('aria-pressed', String(tool.eraser));
+  }
+
+  $('colors').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    tool.color = b.dataset.color;
+    tool.eraser = false;
+    renderTools();
+  });
+  $('sizes').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    tool.size = Number(b.dataset.size);
+    renderTools();
+  });
+  $('eraser').addEventListener('click', () => {
+    tool.eraser = !tool.eraser;
+    renderTools();
+  });
+  $('undo').addEventListener('click', () => {
+    if (active.size) return; // 그리는 중에는 되돌리지 않는다
+    strokes.pop();
+    redraw();
+  });
+  $('clearAll').addEventListener('click', async () => {
+    if (!strokes.length) return;
+    if (await ask('그림을 전부 지울까요?', '지우기', '취소')) {
+      strokes = [];
+      redraw();
+    }
+  });
+  $('done').addEventListener('click', async () => {
+    if (!strokes.some((s) => !s.eraser)) {
+      toast('먼저 그림을 그려주세요');
+      return;
+    }
+    if (await ask('다 그렸어요?', '네, 다 그렸어요', '더 그릴래요')) finish();
+  });
+  renderTools();
+
+  // ---- 그림판 ----
+  const canvas = $('pad');
+  const ctx = canvas.getContext('2d');
+  let dpr = 1;
+
+  function resizeCanvas() {
+    const r = canvas.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(r.width * dpr);
+    canvas.height = Math.round(r.height * dpr);
+    redraw();
+  }
+  window.addEventListener('resize', () => {
+    if (!$('screen-draw').hidden) resizeCanvas();
+  });
+
+  function setStyle(s) {
+    ctx.globalCompositeOperation = s.eraser ? 'destination-out' : 'source-over';
+    ctx.strokeStyle = ctx.fillStyle = s.color;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+  }
+  function drawDot(s, p) {
+    setStyle(s);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.w / 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  function drawSegment(s, a, b) {
+    setStyle(s);
+    ctx.lineWidth = b.w;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  function redraw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height); // 배경은 투명으로 둔다
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const s of strokes) {
+      drawDot(s, s.points[0]);
+      for (let i = 1; i < s.points.length; i++) drawSegment(s, s.points[i - 1], s.points[i]);
+    }
+  }
+
+  // ---- 펜·손가락 입력 ----
+  const active = new Map(); // pointerId → { kind, stroke, rect }
+  let pensDown = 0;
+  let lastPenUp = 0;
+
+  function kindOf(e) {
+    if (isPreview && e.pointerType === 'mouse') return 'pen';
+    return ['pen', 'touch'].includes(e.pointerType) ? e.pointerType : 'mouse';
+  }
   function pressureOf(e) {
     return (isPreview && e.pointerType === 'mouse') ? 0.5 : e.pressure;
   }
-
-  function lineWidth(kind, e) {
-    if (kind === 'pen') return 1 + pressureOf(e) * 8; // 누르는 힘에 따라 굵기
-    if (kind === 'touch') return 6;
-    return 4;
+  function widthOf(kind, e) {
+    if (tool.eraser) return tool.size * 2.5;
+    if (kind === 'pen') return tool.size * (0.4 + pressureOf(e) * 1.2); // 누르는 힘에 따라 굵기
+    return tool.size;
   }
-
-  function showInput(kind, e) {
-    let text = LABELS[kind];
-    if (kind === 'pen') text += ` (압력 ${pressureOf(e).toFixed(2)})`;
-    document.getElementById('input').textContent = text;
-  }
-
   function isPalm(kind) {
     if (kind !== 'touch') return false;
     return pensDown > 0 || performance.now() - lastPenUp < PALM_GRACE_MS;
   }
 
-  // ---- 그리기 ----
   canvas.addEventListener('pointerdown', (e) => {
     const kind = kindOf(e);
-    if (isPalm(kind)) {
-      ignoredCount++;
-      document.getElementById('ignored').textContent = `무시한 손바닥 터치: ${ignoredCount}번`;
-      return;
-    }
+    if (isPalm(kind)) return;
     if (kind === 'pen') {
       pensDown++;
-      // 펜보다 먼저 닿아 있던 손가락(손바닥) 선은 여기서 멈춘다
-      for (const [id, s] of strokes) {
-        if (s.kind === 'touch') strokes.delete(id);
+      // 펜보다 먼저 닿아 그려진 손가락(손바닥) 선은 지운다
+      let removed = false;
+      for (const [id, a] of active) {
+        if (a.kind === 'touch') {
+          strokes = strokes.filter((s) => s !== a.stroke);
+          active.delete(id);
+          removed = true;
+        }
       }
+      if (removed) redraw();
     }
     canvas.setPointerCapture(e.pointerId);
-    strokes.set(e.pointerId, { kind, x: e.clientX, y: e.clientY });
-    showInput(kind, e);
-
-    // 콕 찍었을 때도 점이 보이게
-    ctx.fillStyle = COLORS[kind];
-    ctx.beginPath();
-    ctx.arc(e.clientX, e.clientY, lineWidth(kind, e) / 2, 0, Math.PI * 2);
-    ctx.fill();
+    const rect = canvas.getBoundingClientRect();
+    const stroke = {
+      color: tool.color,
+      eraser: tool.eraser,
+      points: [{ x: e.clientX - rect.left, y: e.clientY - rect.top, w: widthOf(kind, e) }],
+    };
+    strokes.push(stroke);
+    active.set(e.pointerId, { kind, stroke, rect });
+    drawDot(stroke, stroke.points[0]);
   });
 
   canvas.addEventListener('pointermove', (e) => {
-    const s = strokes.get(e.pointerId);
-    if (!s) return;
-    const points = (e.getCoalescedEvents && e.getCoalescedEvents().length)
+    const a = active.get(e.pointerId);
+    if (!a) return;
+    const events = (e.getCoalescedEvents && e.getCoalescedEvents().length)
       ? e.getCoalescedEvents()
       : [e];
-    ctx.strokeStyle = COLORS[s.kind];
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const p of points) {
-      ctx.lineWidth = lineWidth(s.kind, p);
-      ctx.beginPath();
-      ctx.moveTo(s.x, s.y);
-      ctx.lineTo(p.clientX, p.clientY);
-      ctx.stroke();
-      s.x = p.clientX;
-      s.y = p.clientY;
+    const pts = a.stroke.points;
+    for (const p of events) {
+      const pt = { x: p.clientX - a.rect.left, y: p.clientY - a.rect.top, w: widthOf(a.kind, p) };
+      drawSegment(a.stroke, pts[pts.length - 1], pt);
+      pts.push(pt);
     }
-    showInput(s.kind, e);
   });
 
   function endStroke(e) {
-    if (kindOf(e) === 'pen' && pensDown > 0) {
-      pensDown--;
+    const a = active.get(e.pointerId);
+    if (!a) return;
+    if (a.kind === 'pen') {
+      pensDown = Math.max(0, pensDown - 1);
       lastPenUp = performance.now();
     }
-    strokes.delete(e.pointerId);
+    active.delete(e.pointerId);
   }
   canvas.addEventListener('pointerup', endStroke);
   canvas.addEventListener('pointercancel', endStroke);
 
-  document.getElementById('clear').addEventListener('click', () => {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ignoredCount = 0;
-    document.getElementById('ignored').textContent = '무시한 손바닥 터치: 0번';
-    document.getElementById('input').textContent = '아직 입력 없음';
+  // ---- 3. 완성 ----
+  function finish() {
+    const copy = document.createElement('canvas');
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    copy.getContext('2d').drawImage(canvas, 0, 0); // 투명 배경 그대로 복사
+    finished = { bell: Number(bellInput), canvas: copy };
+    $('doneBell').textContent = `🔔 ${bellInput}번`;
+    $('result').replaceChildren(copy);
+    show('done');
+  }
+
+  $('restart').addEventListener('click', () => {
+    // 그림은 밖으로 보내지 않고, 처음으로 가면 지운다
+    finished = null;
+    strokes = [];
+    $('result').replaceChildren();
+    bellInput = '';
+    renderBell();
+    show('bell');
   });
+
+  // ---- 확인 창, 알림 ----
+  function ask(text, yesLabel, noLabel) {
+    $('dialogText').textContent = text;
+    $('dialogYes').textContent = yesLabel;
+    $('dialogNo').textContent = noLabel;
+    $('dialog').hidden = false;
+    return new Promise((resolve) => {
+      const close = (answer) => {
+        $('dialog').hidden = true;
+        resolve(answer);
+      };
+      $('dialogYes').onclick = () => close(true);
+      $('dialogNo').onclick = () => close(false);
+    });
+  }
+
+  let toastTimer = 0;
+  function toast(text) {
+    $('toast').textContent = text;
+    $('toast').hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2000);
+  }
 
   // ---- 확대·스크롤·메뉴 막기 (아이패드 Safari는 viewport 설정만으로는 안 막힘) ----
   for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
