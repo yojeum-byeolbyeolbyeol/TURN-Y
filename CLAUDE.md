@@ -45,7 +45,8 @@ turny/
 
 ## A↔B 약속
 - `makeCharacter(canvas)`는 Promise로 다음을 돌려준다:
-  `{ image: PNG(투명 배경), colors: [대표 색 3개], kind: "사람"|"동물"|"사물"|"기타", ms: 처리시간 }`
+  `{ image: PNG Blob(투명 배경), colors: [대표 색 3개], kind: "사람"|"동물"|"사물"|"기타", ms: 처리시간 }`
+- 입력 `canvas`는 배경이 투명하다(선만 있음). 지금 `convert/character.js`는 A가 만든 임시 버전이다(10/27). B가 진짜 버전으로 바꾼다.
 - 실패하면 `kind: "기타"`로 하고, 원래 그림을 그대로 캐릭터로 쓴다.
 - 목표: 1장당 3초 이내
 

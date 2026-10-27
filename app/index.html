@@ -151,13 +151,21 @@
   }
   #screen-done h1 { margin: 0; font-size: 40px; }
   #doneBell { font-size: 24px; font-weight: 700; }
-  #result canvas {
+  #result img {
     display: block;
     max-width: 60vw;
-    max-height: 55vh;
+    max-height: 45vh;
     background: #fff;
     border-radius: 16px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  }
+  #charInfo { display: flex; align-items: center; gap: 16px; font-size: 18px; }
+  #colorsOut { display: flex; gap: 8px; }
+  .swatch {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px #fff, 0 0 0 3px #ccc;
   }
   #restart {
     min-width: 200px;
@@ -279,9 +287,13 @@
 
 <!-- 3. 완성 화면 -->
 <section id="screen-done" class="screen" hidden>
-  <h1>🎉 그림 완성!</h1>
+  <h1 id="doneTitle">🎉 캐릭터 완성!</h1>
   <div id="doneBell"></div>
   <div id="result"></div>
+  <div id="charInfo" hidden>
+    <div id="colorsOut"></div>
+    <div id="charMeta"></div>
+  </div>
   <button type="button" id="restart">처음으로</button>
 </section>
 
@@ -298,6 +310,7 @@
 <div id="previewBadge" hidden>미리보기 모드 · 마우스 = 펜</div>
 <div id="portrait">아이패드를 가로로 돌려주세요 ↻</div>
 
+<script src="../convert/character.js"></script>
 <script>
   const BELL_MAX = 20;
   const PALM_GRACE_MS = 500; // 펜을 뗀 뒤 이 시간 동안은 손가락 터치도 무시
@@ -557,20 +570,49 @@
   canvas.addEventListener('pointerup', endStroke);
   canvas.addEventListener('pointercancel', endStroke);
 
-  // ---- 3. 완성 ----
-  function finish() {
+  // ---- 3. 완성: 캐릭터로 바꾸기 ----
+  async function finish() {
     const copy = document.createElement('canvas');
     copy.width = canvas.width;
     copy.height = canvas.height;
     copy.getContext('2d').drawImage(canvas, 0, 0); // 투명 배경 그대로 복사
-    finished = { bell: Number(bellInput), canvas: copy };
+    finished = { bell: Number(bellInput), canvas: copy, character: null };
+
+    $('doneTitle').textContent = '✨ 캐릭터로 바꾸는 중…';
     $('doneBell').textContent = `🔔 ${bellInput}번`;
-    $('result').replaceChildren(copy);
+    $('result').replaceChildren();
+    $('charInfo').hidden = true;
+    $('restart').disabled = true;
     show('done');
+    // '바꾸는 중'이 먼저 화면에 보이게 잠깐 기다린다 (화면이 가려져 있어도 0.1초 뒤에는 넘어간다)
+    await new Promise((r) => {
+      requestAnimationFrame(() => setTimeout(r));
+      setTimeout(r, 100);
+    });
+
+    const character = await makeCharacter(copy); // convert/character.js
+    finished.character = character;
+
+    const img = new Image();
+    img.alt = `${finished.bell}번 캐릭터`;
+    img.src = URL.createObjectURL(character.image);
+    $('result').replaceChildren(img);
+    $('colorsOut').replaceChildren(...character.colors.map((c) => {
+      const s = document.createElement('span');
+      s.className = 'swatch';
+      s.style.background = c;
+      return s;
+    }));
+    $('charMeta').textContent = `종류: ${character.kind} · 처리 시간 ${(character.ms / 1000).toFixed(2)}초`;
+    $('charInfo').hidden = false;
+    $('doneTitle').textContent = '🎉 캐릭터 완성!';
+    $('restart').disabled = false;
   }
 
   $('restart').addEventListener('click', () => {
     // 그림은 밖으로 보내지 않고, 처음으로 가면 지운다
+    const img = $('result').querySelector('img');
+    if (img) URL.revokeObjectURL(img.src);
     finished = null;
     strokes = [];
     $('result').replaceChildren();
