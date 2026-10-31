@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TURN'Y 변환 실험실</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto 1fr auto;
+    gap: 12px;
+    padding: 12px;
+    box-sizing: border-box;
+    font-family: system-ui, -apple-system, sans-serif;
+    color: #222;
+    background: #eef0f3;
+  }
+  h1 { grid-column: 1 / 3; margin: 0; font-size: 20px; }
+  h1 small { font-weight: 400; color: #666; font-size: 14px; }
+  h2 { margin: 0 0 8px; font-size: 16px; }
+
+  .panel {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: #fff;
+    border-radius: 12px;
+    padding: 12px;
+  }
+  button {
+    min-height: 40px;
+    padding: 0 14px;
+    font: inherit;
+    font-size: 15px;
+    border: 1px solid #c9ced6;
+    border-radius: 8px;
+    background: #f4f5f7;
+    cursor: pointer;
+  }
+  button[aria-pressed="true"] { border-color: #1e6fff; box-shadow: 0 0 0 2px #1e6fff; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  /* ---- 입력 칸 ---- */
+  #input { border: 2px dashed transparent; }
+  #input.dragover { border-color: #1e6fff; background: #f0f6ff; }
+  #fileNote { font-size: 13px; color: #b35c00; }
+  #padBox {
+    flex: 1;
+    min-height: 0;
+    margin: 10px 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #fafafa;
+    border: 1px solid #e3e5e8;
+    border-radius: 8px;
+  }
+  #pad {
+    max-width: 100%;
+    max-height: 100%;
+    background: #fff;           /* 화면에서만 흰 종이로 보인다. 캔버스는 투명 */
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+    touch-action: none;
+    cursor: crosshair;
+  }
+  .color { width: 32px; min-height: 32px; padding: 0; border-radius: 50%; }
+  .size { width: 40px; padding: 0; }
+  .dot { display: inline-block; border-radius: 50%; background: #222; vertical-align: middle; }
+  #run { background: #2e7d32; color: #fff; border-color: #2e7d32; }
+
+  /* ---- 결과 칸 ---- */
+  #resultBox {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    /* 투명한 곳이 보이게 체크무늬 배경 */
+    background: repeating-conic-gradient(#d9d9d9 0 25%, #ffffff 0 50%) 0 0 / 20px 20px;
+  }
+  #resultBox img { max-width: 100%; max-height: 100%; }
+  #resultEmpty { color: #666; background: rgba(255, 255, 255, 0.85); padding: 8px 12px; border-radius: 8px; }
+
+  /* ---- 아래 정보 줄 ---- */
+  #info {
+    grid-column: 1 / 3;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 24px;
+    background: #fff;
+    border-radius: 12px;
+    padding: 12px 16px;
+    font-size: 16px;
+  }
+  #info b { font-variant-numeric: tabular-nums; }
+  #colorsOut { display: inline-flex; gap: 10px; vertical-align: middle; }
+  .swatch { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: #555; }
+  .swatch i {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 2px dashed #bbb;
+    box-sizing: border-box;
+  }
+  .swatch i.filled { border: 2px solid #fff; box-shadow: 0 0 0 1px #bbb; }
+</style>
+</head>
+<body>
+<h1>🧪 TURN'Y 변환 실험실 <small>B 전용 · 그림은 이 PC 밖으로 보내지 않습니다</small></h1>
+
+<!-- 왼쪽: 입력 칸 -->
+<section id="input" class="panel">
+  <h2>입력</h2>
+  <div class="row">
+    <button type="button" id="pick">📂 파일 선택</button>
+    <input type="file" id="file" accept="image/png,image/jpeg" hidden>
+    <span>또는 그림 파일을 이 칸에 끌어놓기</span>
+    <span id="fileNote"></span>
+  </div>
+  <div id="padBox"><canvas id="pad"></canvas></div>
+  <div class="row" id="colors"></div>
+  <div class="row" style="margin-top: 8px;">
+    <span id="sizes" class="row"></span>
+    <button type="button" id="clear">지우기</button>
+    <button type="button" id="save">💾 저장</button>
+    <button type="button" id="run">▶ 변환</button>
+  </div>
+</section>
+
+<!-- 오른쪽: 결과 칸 -->
+<section class="panel">
+  <h2>결과</h2>
+  <div id="resultBox"><span id="resultEmpty">아직 결과 없음</span></div>
+</section>
+
+<!-- 아래: 정보 줄 -->
+<div id="info">
+  <span>처리시간: <b id="msOut">–</b></span>
+  <span>대표 색: <span id="colorsOut"></span></span>
+  <span>종류: <b id="kindOut">–</b></span>
+  <span>크기: <b id="sizeOut">–</b></span>
+</div>
+
+<script>
+  const DEFAULT_SIZE = { w: 1180, h: 820 }; // 앱 그림판과 비슷한 크기
+  const COLORS = ['#222222', '#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#8e24aa', '#8d6e63'];
+  const SIZES = [4, 10, 20];
+
+  const $ = (id) => document.getElementById(id);
+  const pad = $('pad');
+  const ctx = pad.getContext('2d', { willReadFrequently: true });
+  let tool = { color: COLORS[0], size: SIZES[1] };
+
+  // ---- 변환 자리 (지금은 비워 둠) ----
+  // A↔B 약속과 같은 모양 { image, colors, kind, ms } 를 돌려준다.
+  // 나중에 이 안에서 makeCharacter(canvas)를 부르게 바꾼다.
+  //   (그때 이 파일 위쪽에 character.js를 불러오는 script 태그 한 줄을 더한다)
+  async function convert(canvas) {
+    const start = performance.now();
+    const image = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return { image, colors: [], kind: null, ms: Math.round(performance.now() - start) };
+  }
+
+  async function runConvert() {
+    $('run').disabled = true;
+    try {
+      showResult(await convert(pad));
+    } finally {
+      $('run').disabled = false;
+    }
+  }
+
+  // ---- 결과 보여주기 ----
+  let resultUrl = null;
+  function showResult(r) {
+    if (resultUrl) URL.revokeObjectURL(resultUrl);
+    resultUrl = URL.createObjectURL(r.image);
+    const img = new Image();
+    img.alt = '변환 결과';
+    img.onload = () => { $('sizeOut').textContent = `${img.naturalWidth} × ${img.naturalHeight}`; };
+    img.src = resultUrl;
+    $('resultBox').replaceChildren(img);
+
+    $('msOut').textContent = `${(r.ms / 1000).toFixed(2)}초`;
+    $('kindOut').textContent = r.kind || '–';
+    renderColors(r.colors);
+  }
+
+  function renderColors(colors) {
+    const out = [];
+    for (let i = 0; i < 3; i++) {
+      const c = colors[i];
+      const s = document.createElement('span');
+      s.className = 'swatch';
+      const dot = document.createElement('i');
+      if (c) {
+        dot.className = 'filled';
+        dot.style.background = c;
+      }
+      s.append(dot, c || '');
+      out.push(s);
+    }
+    $('colorsOut').replaceChildren(...out);
+  }
+  renderColors([]);
+
+  // ---- 그리기 칸 ----
+  function resetPad(w, h) {
+    pad.width = w;
+    pad.height = h;
+    ctx.clearRect(0, 0, w, h); // 배경은 투명
+  }
+  resetPad(DEFAULT_SIZE.w, DEFAULT_SIZE.h);
+
+  for (const c of COLORS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'color';
+    b.style.background = c;
+    b.dataset.color = c;
+    b.setAttribute('aria-label', c);
+    $('colors').append(b);
+  }
+  for (const s of SIZES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'size';
+    b.dataset.size = s;
+    b.setAttribute('aria-label', `굵기 ${s}`);
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.width = dot.style.height = Math.min(s + 2, 22) + 'px';
+    b.append(dot);
+    $('sizes').append(b);
+  }
+  function renderTools() {
+    for (const b of $('colors').children) b.setAttribute('aria-pressed', String(b.dataset.color === tool.color));
+    for (const b of $('sizes').children) b.setAttribute('aria-pressed', String(Number(b.dataset.size) === tool.size));
+  }
+  $('colors').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b) { tool.color = b.dataset.color; renderTools(); }
+  });
+  $('sizes').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b) { tool.size = Number(b.dataset.size); renderTools(); }
+  });
+  renderTools();
+
+  // 화면에 줄여 보이는 캔버스라서, 마우스 위치를 캔버스 픽셀로 바꾼다
+  function toPad(e) {
+    const r = pad.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * pad.width / r.width, y: (e.clientY - r.top) * pad.height / r.height };
+  }
+  function widthOf(e) {
+    const pressure = e.pointerType === 'pen' ? e.pressure : 0.5;
+    return tool.size * (0.4 + pressure * 1.2);
+  }
+
+  let last = null;
+  pad.addEventListener('pointerdown', (e) => {
+    pad.setPointerCapture(e.pointerId);
+    last = toPad(e);
+    ctx.fillStyle = tool.color;
+    ctx.beginPath();
+    ctx.arc(last.x, last.y, widthOf(e) / 2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  pad.addEventListener('pointermove', (e) => {
+    if (!last) return;
+    const p = toPad(e);
+    ctx.strokeStyle = tool.color;
+    ctx.lineWidth = widthOf(e);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(last.x, last.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    last = p;
+  });
+  pad.addEventListener('pointerup', () => { last = null; });
+  pad.addEventListener('pointercancel', () => { last = null; });
+
+  $('clear').addEventListener('click', () => {
+    resetPad(DEFAULT_SIZE.w, DEFAULT_SIZE.h);
+    $('fileNote').textContent = '';
+  });
+
+  // 저장: 이름 대신 날짜·시간으로 파일 이름을 붙인다
+  $('save').addEventListener('click', () => {
+    pad.toBlob((blob) => {
+      const d = new Date();
+      const two = (n) => String(n).padStart(2, '0');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `lab_${two(d.getMonth() + 1)}${two(d.getDate())}_${two(d.getHours())}${two(d.getMinutes())}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }, 'image/png');
+  });
+
+  $('run').addEventListener('click', runConvert);
+
+  // ---- 파일 불러오기 (파일 선택 / 끌어놓기) ----
+  function loadFile(file) {
+    if (!file || !['image/png', 'image/jpeg'].includes(file.type)) {
+      $('fileNote').textContent = 'PNG나 JPG 파일만 불러올 수 있어요';
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      resetPad(img.naturalWidth, img.naturalHeight); // 원래 크기 그대로
+      ctx.drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+      $('fileNote').textContent = file.type === 'image/jpeg' ? 'JPG: 배경 있음 (투명 아님)' : '';
+      runConvert();
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      $('fileNote').textContent = '그림을 열 수 없어요';
+    };
+    img.src = url;
+  }
+
+  $('pick').addEventListener('click', () => $('file').click());
+  $('file').addEventListener('change', () => {
+    loadFile($('file').files[0]);
+    $('file').value = ''; // 같은 파일을 다시 골라도 불러오게
+  });
+
+  const inputPanel = $('input');
+  inputPanel.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    inputPanel.classList.add('dragover');
+  });
+  inputPanel.addEventListener('dragleave', (e) => {
+    if (!inputPanel.contains(e.relatedTarget)) inputPanel.classList.remove('dragover');
+  });
+  inputPanel.addEventListener('drop', (e) => {
+    e.preventDefault();
+    inputPanel.classList.remove('dragover');
+    loadFile(e.dataTransfer.files[0]);
+  });
+  // 입력 칸 밖에 떨어뜨렸을 때 브라우저가 그림 파일로 넘어가 버리지 않게 막는다
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => e.preventDefault());
+</script>
+</body>
+</html>
