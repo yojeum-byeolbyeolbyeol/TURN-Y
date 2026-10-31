@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TURN'Y 그림 인식 AI 시험</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    grid-template-rows: auto 1fr auto;
+    gap: 12px;
+    padding: 12px;
+    box-sizing: border-box;
+    font-family: system-ui, -apple-system, sans-serif;
+    color: #222;
+    background: #eef0f3;
+  }
+  h1 { grid-column: 1 / 4; margin: 0; font-size: 20px; }
+  h1 small { font-weight: 400; color: #666; font-size: 14px; }
+  h2 { margin: 0 0 8px; font-size: 16px; }
+  .panel { background: #fff; border-radius: 12px; padding: 12px; min-width: 0; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+  button {
+    min-height: 40px;
+    padding: 0 14px;
+    font: inherit;
+    font-size: 15px;
+    border: 1px solid #c9ced6;
+    border-radius: 8px;
+    background: #f4f5f7;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button[aria-pressed="true"] { border-color: #1e6fff; box-shadow: 0 0 0 2px #1e6fff; }
+  .size { width: 40px; padding: 0; }
+  .dot { display: inline-block; border-radius: 50%; background: #222; vertical-align: middle; }
+  #recognize { background: #2e7d32; color: #fff; border-color: #2e7d32; font-weight: 700; }
+
+  /* ---- 그리기 칸 ---- */
+  #pad {
+    display: block;
+    width: 440px;
+    height: 440px;
+    background: #fff;           /* 화면에서만 흰 종이로 보인다. 캔버스는 투명 */
+    border: 1px solid #e3e5e8;
+    border-radius: 8px;
+    touch-action: none;
+    cursor: crosshair;
+  }
+
+  /* ---- 인식용 복사본 ---- */
+  #copyBox {
+    width: 180px;
+    height: 180px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px dashed #c9ced6;
+    border-radius: 8px;
+    color: #888;
+    font-size: 13px;
+    text-align: center;
+  }
+  #copyBox canvas { width: 180px; height: 180px; border-radius: 8px; }
+  .note { font-size: 13px; color: #666; margin-top: 8px; line-height: 1.5; max-width: 180px; }
+
+  /* ---- 결과 ---- */
+  #results { list-style: none; margin: 0; padding: 0; }
+  #results li {
+    display: grid;
+    grid-template-columns: 32px minmax(120px, 220px) 1fr 80px;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid #eee;
+    font-size: 26px;
+  }
+  #results li:first-child { font-weight: 700; }
+  #results .rank { color: #999; font-size: 20px; }
+  #results .bar { height: 14px; border-radius: 7px; background: #e9ecf1; overflow: hidden; }
+  #results .bar i { display: block; height: 100%; background: #1e88e5; }
+  #results .pct { text-align: right; font-variant-numeric: tabular-nums; }
+  #results li#resultEmpty { display: block; color: #888; font-size: 18px; }
+  #time { margin-top: 16px; font-size: 22px; }
+  #time b { font-variant-numeric: tabular-nums; }
+
+  /* ---- 상태 줄 ---- */
+  #status {
+    grid-column: 1 / 4;
+    background: #fff;
+    border-radius: 12px;
+    padding: 12px 16px;
+    font-size: 16px;
+  }
+  #status.error { background: #fdecea; color: #b3261e; font-weight: 700; }
+  #status small { display: block; font-weight: 400; color: #8a3b35; margin-top: 4px; }
+</style>
+</head>
+<body>
+<h1>🤖 그림 인식 AI 시험 <small>B 전용 · ml5.js 1.4.0 DoodleNet · 인식은 이 브라우저 안에서 합니다</small></h1>
+
+<!-- 그리기 -->
+<section class="panel">
+  <h2>그리기</h2>
+  <canvas id="pad"></canvas>
+  <div class="row">
+    <span id="sizes" class="row" style="margin-top: 0;"></span>
+    <button type="button" id="clear">지우기</button>
+    <button type="button" id="recognize" disabled>🔍 인식</button>
+  </div>
+</section>
+
+<!-- 인식용 복사본 -->
+<section class="panel">
+  <h2>인식용 복사본</h2>
+  <div id="copyBox">[인식]을 누르면<br>여기에 보여요</div>
+  <div class="note">그림 부분만 잘라 정사각형으로 맞추고, 흰 배경 + 검은 선으로 바꾼 것. 원래 그림은 그대로 둡니다.</div>
+</section>
+
+<!-- 결과 -->
+<section class="panel">
+  <h2>결과 (상위 5개)</h2>
+  <ol id="results"><li id="resultEmpty">아직 결과 없음</li></ol>
+  <div id="time">걸린 시간: <b id="timeOut">–</b></div>
+</section>
+
+<div id="status">⏳ 준비 중…</div>
+
+<!-- 라이브러리: 버전 고정. 파일을 못 받으면 ml5LoadFailed가 true가 된다 -->
+<script>window.ml5LoadFailed = false;</script>
+<script src="https://unpkg.com/ml5@1.4.0/dist/ml5.js" onerror="window.ml5LoadFailed = true"></script>
+<script>
+  const MODEL_NAME = 'doodlenet';
+  const TOP_K = 5;
+  const LOAD_TIMEOUT_MS = 30000; // 이 시간이 지나도 준비가 안 되면 오류로 본다
+  const INPUT_SIZE = 280;        // 인식용 복사본 크기(정사각형)
+  const PAD_RATIO = 0.1;         // 정사각형 가장자리 여유
+  const WHITE_LIMIT = 235;       // R·G·B가 모두 이보다 밝으면 흰 배경으로 본다
+  const SIZES = [6, 12, 24];
+
+  const $ = (id) => document.getElementById(id);
+  let classifier = null;
+
+  // ---- 상태 줄 ----
+  function setStatus(text) {
+    $('status').className = '';
+    $('status').textContent = text;
+  }
+  function showError(text, detail) {
+    $('status').className = 'error';
+    $('status').textContent = '⚠️ ' + text;
+    if (detail) {
+      const s = document.createElement('small');
+      s.textContent = '자세한 내용: ' + detail;
+      $('status').append(s);
+    }
+  }
+
+  // ---- 모델 불러오기 ----
+  function blankSheet() {
+    const c = document.createElement('canvas');
+    c.width = c.height = INPUT_SIZE;
+    const x = c.getContext('2d');
+    x.fillStyle = '#ffffff';
+    x.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
+    return c;
+  }
+
+  async function loadModel() {
+    if (window.ml5LoadFailed || typeof ml5 === 'undefined') {
+      showError('ml5 라이브러리를 못 불러왔어요. 인터넷 연결을 확인하고 새로고침해 주세요.');
+      return;
+    }
+    setStatus('⏳ 그림 인식 모델(DoodleNet)을 불러오는 중… 처음에는 인터넷에서 모델 파일을 받아서 조금 걸려요.');
+    const start = performance.now();
+    let timer = 0;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), LOAD_TIMEOUT_MS);
+    });
+    try {
+      classifier = await Promise.race([ml5.imageClassifier(MODEL_NAME), timeout]);
+      // ml5 1.4.0은 모델 파일을 못 받아도 '성공'으로 끝나고, 오류를 model 자리에 넣어 둔다 (10/31 확인).
+      // 그래서 (1) model 자리에 오류가 있는지 보고, (2) 빈 흰 종이로 한 번 시험 인식해서 진짜 준비됐는지 확인한다.
+      if (classifier.model instanceof Error) throw classifier.model;
+      await Promise.race([classifier.classify(blankSheet(), 1), timeout]);
+      clearTimeout(timer);
+      const sec = ((performance.now() - start) / 1000).toFixed(1);
+      setStatus(`✅ 모델 준비됨 (불러오고 시험 인식까지 ${sec}초). 그림을 그리고 [🔍 인식]을 누르세요.`);
+      $('recognize').disabled = false;
+    } catch (err) {
+      clearTimeout(timer);
+      if (err && err.message === 'timeout') {
+        showError('모델을 불러오는 데 너무 오래 걸려요. 인터넷이 느리거나 막혀 있을 수 있어요. 새로고침해 보세요.');
+      } else {
+        showError('그림 인식 모델(DoodleNet)을 못 불러왔어요. 인터넷 연결을 확인하고 새로고침해 주세요.',
+          String((err && err.message) || err));
+      }
+    }
+  }
+
+  // ---- 그리기 칸 (원래 그림, 배경 투명) ----
+  const pad = $('pad');
+  const ctx = pad.getContext('2d', { willReadFrequently: true });
+  const dpr = window.devicePixelRatio || 1;
+  pad.width = Math.round(440 * dpr);
+  pad.height = Math.round(440 * dpr);
+  let size = SIZES[1];
+
+  for (const s of SIZES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'size';
+    b.dataset.size = s;
+    b.setAttribute('aria-label', `굵기 ${s}`);
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.width = dot.style.height = Math.min(s, 22) + 'px';
+    b.append(dot);
+    $('sizes').append(b);
+  }
+  function renderSizes() {
+    for (const b of $('sizes').children) b.setAttribute('aria-pressed', String(Number(b.dataset.size) === size));
+  }
+  $('sizes').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b) { size = Number(b.dataset.size); renderSizes(); }
+  });
+  renderSizes();
+
+  function toPad(e) {
+    const r = pad.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * pad.width / r.width, y: (e.clientY - r.top) * pad.height / r.height };
+  }
+  let last = null;
+  pad.addEventListener('pointerdown', (e) => {
+    pad.setPointerCapture(e.pointerId);
+    last = toPad(e);
+    ctx.fillStyle = '#222';
+    ctx.beginPath();
+    ctx.arc(last.x, last.y, size * dpr / 2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  pad.addEventListener('pointermove', (e) => {
+    if (!last) return;
+    const p = toPad(e);
+    ctx.strokeStyle = '#222';
+    ctx.lineWidth = size * dpr;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(last.x, last.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    last = p;
+  });
+  pad.addEventListener('pointerup', () => { last = null; });
+  pad.addEventListener('pointercancel', () => { last = null; });
+
+  $('clear').addEventListener('click', () => {
+    ctx.clearRect(0, 0, pad.width, pad.height);
+  });
+
+  // ---- 인식용 복사본: 그림 부분만 → 정사각형 → 흰 배경 + 검은 선 ----
+  // (motion.js의 크롭과 같은 기준. 이 파일만 더블클릭해도 열리게 여기에 둔다)
+  function isOutside(d, i) {
+    return d[i + 3] < 128 || (d[i] > WHITE_LIMIT && d[i + 1] > WHITE_LIMIT && d[i + 2] > WHITE_LIMIT);
+  }
+
+  function makeInputCopy(src) {
+    const { width, height } = src;
+    const d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height).data;
+    let minX = width, minY = height, maxX = -1, maxY = -1;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (isOutside(d, (y * width + x) * 4)) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (maxX < 0) return null;
+    const w = maxX - minX + 1;
+    const h = maxY - minY + 1;
+
+    // 그림이 있는 곳은 모두 검정, 나머지는 투명인 '선 모양' 만들기 (원래 그림은 건드리지 않음)
+    const ink = document.createElement('canvas');
+    ink.width = w;
+    ink.height = h;
+    const inkCtx = ink.getContext('2d');
+    const part = inkCtx.createImageData(w, h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const si = ((minY + y) * width + (minX + x)) * 4;
+        const di = (y * w + x) * 4;
+        part.data[di + 3] = isOutside(d, si) ? 0 : 255; // 색은 0,0,0(검정) 그대로
+      }
+    }
+    inkCtx.putImageData(part, 0, 0);
+
+    // 긴 쪽에 맞춘 정사각형 + 여유, 흰 배경 위 가운데에 놓기
+    const side = Math.max(w, h) * (1 + PAD_RATIO * 2);
+    const k = INPUT_SIZE / side;
+    const out = document.createElement('canvas');
+    out.width = INPUT_SIZE;
+    out.height = INPUT_SIZE;
+    const o = out.getContext('2d');
+    o.fillStyle = '#ffffff';
+    o.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
+    o.imageSmoothingQuality = 'high';
+    o.drawImage(ink, (INPUT_SIZE - w * k) / 2, (INPUT_SIZE - h * k) / 2, w * k, h * k);
+    return out;
+  }
+
+  // ---- 인식 ----
+  $('recognize').addEventListener('click', async () => {
+    const copy = makeInputCopy(pad);
+    if (!copy) {
+      setStatus('✏️ 먼저 그림을 그려 주세요.');
+      return;
+    }
+    $('copyBox').replaceChildren(copy);
+    $('recognize').disabled = true;
+    try {
+      const start = performance.now();
+      const results = await classifier.classify(copy, TOP_K);
+      const sec = (performance.now() - start) / 1000;
+      showResults(results);
+      $('timeOut').textContent = `${sec.toFixed(2)}초`;
+      setStatus('✅ 인식 완료. 다시 그려서 [🔍 인식]을 눌러 보세요.');
+    } catch (err) {
+      showError('인식하다가 문제가 생겼어요. 새로고침한 뒤 다시 해 보세요.', String((err && err.message) || err));
+    } finally {
+      $('recognize').disabled = false;
+    }
+  });
+
+  function showResults(results) {
+    $('results').replaceChildren(...results.slice(0, TOP_K).map((r, i) => {
+      const li = document.createElement('li');
+      const pct = r.confidence * 100;
+      const rank = document.createElement('span');
+      rank.className = 'rank';
+      rank.textContent = `${i + 1}.`;
+      const label = document.createElement('span');
+      label.textContent = r.label;
+      const bar = document.createElement('span');
+      bar.className = 'bar';
+      const fill = document.createElement('i');
+      fill.style.width = `${pct}%`;
+      bar.append(fill);
+      const p = document.createElement('span');
+      p.className = 'pct';
+      p.textContent = `${pct.toFixed(1)}%`;
+      li.append(rank, label, bar, p);
+      return li;
+    }));
+  }
+
+  loadModel();
+</script>
+</body>
+</html>
