@@ -183,37 +183,6 @@
     box-shadow: 0 0 0 1px #ccc;
   }
 
-  /* ---- 무엇을 그렸어요? ---- */
-  #screen-kind {
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 24px;
-  }
-  #screen-kind h1 { margin: 0; font-size: 40px; }
-  #kindButtons { display: flex; gap: 20px; }
-  #kindButtons button {
-    width: 150px;
-    height: 150px;
-    border-radius: 28px;
-    background: #fff;
-    box-shadow: 0 3px 0 rgba(0, 0, 0, 0.12);
-    font-size: 64px;
-    line-height: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-  }
-  #kindButtons span { font-size: 24px; font-weight: 700; }
-  #kindBack {
-    min-height: 56px;
-    padding: 0 24px;
-    border-radius: 14px;
-    background: #e6e6e6;
-    font-size: 20px;
-  }
   #restart {
     min-width: 200px;
     height: 64px;
@@ -332,19 +301,7 @@
   </div>
 </section>
 
-<!-- 3. 무엇을 그렸어요? (움직임 종류 고르기) -->
-<section id="screen-kind" class="screen" hidden>
-  <h1>무엇을 그렸어요?</h1>
-  <div id="kindButtons">
-    <button type="button" data-kind="나비">🦋<span>나비</span></button>
-    <button type="button" data-kind="동물">🐶<span>동물</span></button>
-    <button type="button" data-kind="사람">🧒<span>사람</span></button>
-    <button type="button" data-kind="기타">⭐<span>기타</span></button>
-  </div>
-  <button type="button" id="kindBack">← 더 그릴래요</button>
-</section>
-
-<!-- 4. 완성 화면: 캐릭터가 움직인다 -->
+<!-- 3. 완성 화면: 캐릭터가 움직인다 -->
 <section id="screen-done" class="screen" hidden>
   <h1 id="doneTitle">🎉 캐릭터 완성!</h1>
   <div id="doneBell"></div>
@@ -371,6 +328,9 @@
 
 <script src="../convert/character.js"></script>
 <script src="../convert/motion.js"></script>
+<!-- 그림 인식: ml5는 커서(수 MB) 앱 화면이 먼저 뜨도록 defer로 나중에 받는다. 버전 고정 -->
+<script src="https://unpkg.com/ml5@1.4.0/dist/ml5.js" defer></script>
+<script src="../convert/recognize.js" defer></script>
 <script>
   const BELL_MAX = 20;
   const PALM_GRACE_MS = 500; // 펜을 뗀 뒤 이 시간 동안은 손가락 터치도 무시
@@ -504,7 +464,7 @@
       toast('먼저 그림을 그려주세요');
       return;
     }
-    if (await ask('다 그렸어요?', '네, 다 그렸어요', '더 그릴래요')) show('kind');
+    if (await ask('다 그렸어요?', '네, 다 그렸어요', '더 그릴래요')) finish();
   });
   renderTools();
 
@@ -630,16 +590,30 @@
   canvas.addEventListener('pointerup', endStroke);
   canvas.addEventListener('pointercancel', endStroke);
 
-  // ---- 3. 무엇을 그렸어요? ----
-  $('kindButtons').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (b) finish(b.dataset.kind);
-  });
-  $('kindBack').addEventListener('click', () => show('draw'));
-
-  // ---- 4. 완성: 캐릭터로 바꾸고 움직이기 ----
+  // ---- 3. 완성: 캐릭터로 바꾸고, 그림을 인식해서 움직이기 ----
   const MOTION_MS = 200;   // 장면 하나를 보여주는 시간 (실험실 기본값으로 고정)
   const MOTION_MAX = 900;  // 장면을 만들 최대 크기(픽셀)
+  const RECOGNIZE_WAIT_MS = 5000; // 인식이 이보다 오래 걸리면(모델 준비 중 등) 기다리지 않고 기타로 간다
+
+  // 아이가 그리는 동안 모델을 미리 불러 둔다 (ml5·recognize.js는 defer라서 이때 준비돼 있다).
+  // 인터넷이 없거나 실패해도 앱은 멈추지 않고, 완성할 때 기타 움직임으로 간다.
+  document.addEventListener('DOMContentLoaded', () => {
+    if (typeof Recognizer !== 'undefined') Recognizer.load().catch(() => {});
+  });
+
+  // 인식 결과 { group, score, top, ms } 또는 null(인식 못 함 → 기타)
+  async function recognizeOrNull(drawing) {
+    if (typeof Recognizer === 'undefined') return null;
+    let timer = 0;
+    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), RECOGNIZE_WAIT_MS); });
+    try {
+      return await Promise.race([Recognizer.recognize(drawing), timeout]);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   const anim = $('anim');
   let motionTimer = 0;
 
@@ -678,12 +652,12 @@
     });
   }
 
-  async function finish(motionKind) {
+  async function finish() {
     const copy = document.createElement('canvas');
     copy.width = canvas.width;
     copy.height = canvas.height;
     copy.getContext('2d').drawImage(canvas, 0, 0); // 투명 배경 그대로 복사
-    finished = { bell: Number(bellInput), canvas: copy, motionKind, character: null };
+    finished = { bell: Number(bellInput), canvas: copy, motionKind: null, character: null, recognition: null };
 
     $('doneTitle').textContent = '✨ 캐릭터로 바꾸는 중…';
     $('doneBell').textContent = `🔔 ${bellInput}번`;
@@ -697,10 +671,14 @@
       setTimeout(r, 100);
     });
 
-    const character = await makeCharacter(copy); // convert/character.js
+    // 캐릭터 변환(convert/character.js)과 그림 인식(convert/recognize.js)을 함께 한다
+    const [character, recognition] = await Promise.all([makeCharacter(copy), recognizeOrNull(copy)]);
+    const motionKind = recognition ? recognition.group : '기타'; // 동물 / 식물 / 기타
     finished.character = character;
+    finished.recognition = recognition;
+    finished.motionKind = motionKind;
 
-    // 캐릭터 1장으로 고른 종류의 장면 3장을 만들어 움직인다 (convert/motion.js)
+    // 캐릭터 1장으로 인식된 종류의 장면 3장을 만들어 움직인다 (convert/motion.js)
     const frames = Motion.makeFrames(await blobToCanvas(character.image), motionKind, MOTION_MAX);
     playMotion(frames);
 
@@ -710,8 +688,12 @@
       s.style.background = c;
       return s;
     }));
+    // 개발용 정보 (아이에게 보여주는 문구는 넣지 않는다)
+    const seen = recognition
+      ? `${recognition.top.slice(0, 3).map((t) => t.label).join(', ')} (${(recognition.score * 100).toFixed(0)}%) ${(recognition.ms / 1000).toFixed(2)}초`
+      : '인식 못 함';
     $('charMeta').textContent =
-      `움직임: ${motionKind} · 인식: ${character.kind} · 처리 시간 ${(character.ms / 1000).toFixed(2)}초`;
+      `움직임: ${motionKind} · 인식: ${seen} · 변환 ${(character.ms / 1000).toFixed(2)}초`;
     $('charInfo').hidden = false;
     $('doneTitle').textContent = '🎉 캐릭터 완성!';
     $('restart').disabled = false;

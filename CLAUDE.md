@@ -39,8 +39,10 @@ turny/
   app/index.html        ← 본 앱 (A)
   convert/character.js  ← makeCharacter 함수 (B)
   convert/lab.html      ← 변환 실험실 페이지 (B)
-  convert/motion.js     ← 크롭, 종류별 장면 3장 만들기 (lab·gallery가 같이 씀)
+  convert/motion.js     ← 크롭, 움직임(동물/식물/기타) 장면 3장 만들기 (앱·lab·gallery가 같이 씀)
   convert/gallery.html  ← samples 모아서 종류별 움직임 확인 (B)
+  convert/recognize.js  ← 그림 인식(DoodleNet) + 동물/식물/기타 분류표 (앱·ai_test가 같이 씀)
+  convert/ai_test.html  ← 그림 인식 AI 시험 페이지 (B)
   samples/              ← 테스트 그림 (파일명에 이름 금지, 예: s01_사람.png)
   docs/작업일지.md, docs/측정결과.md
 ```
@@ -51,6 +53,11 @@ turny/
 - 입력 `canvas`는 배경이 투명하다(선만 있음). 지금 `convert/character.js`는 A가 만든 임시 버전이다(10/27). B가 진짜 버전으로 바꾼다.
 - 실패하면 `kind: "기타"`로 하고, 원래 그림을 그대로 캐릭터로 쓴다.
 - 목표: 1장당 3초 이내
+- 움직임은 그림 인식으로 정한다 (10/31 팀 결정): `Recognizer.recognize(canvas)` → `group: "동물"|"식물"|"기타"`
+  - 동물 = 좌우로 이동, 식물 = 커졌다 작아졌다, 기타 = 좌우로 기울기 (`convert/motion.js`)
+  - 곤충·바다생물은 동물, 사람·과일·채소는 기타. 상위 5개 점수 합이 40% 미만이면 기타
+  - 인식을 못 하면(인터넷 없음, 5초 넘음) 기타로 하고 앱은 멈추지 않는다
+  - 지금은 makeCharacter와 따로 돈다. B가 나중에 makeCharacter 안으로 합쳐도 된다
 
 ## 아이패드에서 확인하는 방법
 - 빠른 확인: PC 크롬의 기기 모드(1180×820)
