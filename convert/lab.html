@@ -145,6 +145,7 @@
   <span>크기: <b id="sizeOut">–</b></span>
 </div>
 
+<script src="motion.js"></script>
 <script>
   const DEFAULT_SIZE = { w: 1180, h: 820 }; // 앱 그림판과 비슷한 크기
   const COLORS = ['#222222', '#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#8e24aa', '#8d6e63'];
@@ -155,13 +156,15 @@
   const ctx = pad.getContext('2d', { willReadFrequently: true });
   let tool = { color: COLORS[0], size: SIZES[1] };
 
-  // ---- 변환 자리 (지금은 비워 둠) ----
+  // ---- 변환 자리 ----
   // A↔B 약속과 같은 모양 { image, colors, kind, ms } 를 돌려준다.
+  // 지금은 그림 부분만 잘라 내기만 한다 (motion.js). 배경 제거·종류 인식은 아직 없음.
   // 나중에 이 안에서 makeCharacter(canvas)를 부르게 바꾼다.
   //   (그때 이 파일 위쪽에 character.js를 불러오는 script 태그 한 줄을 더한다)
   async function convert(canvas) {
     const start = performance.now();
-    const image = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const cropped = Motion.cropToDrawing(canvas) || canvas; // 빈 그림이면 그대로
+    const image = await new Promise((resolve) => cropped.toBlob(resolve, 'image/png'));
     return { image, colors: [], kind: null, ms: Math.round(performance.now() - start) };
   }
 
