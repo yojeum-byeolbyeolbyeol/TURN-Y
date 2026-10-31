@@ -39,6 +39,8 @@ turny/
   app/index.html        ← 본 앱 (A)
   convert/character.js  ← makeCharacter 함수 (B)
   convert/lab.html      ← 변환 실험실 페이지 (B)
+  convert/motion.js     ← 크롭, 종류별 장면 3장 만들기 (lab·gallery가 같이 씀)
+  convert/gallery.html  ← samples 모아서 종류별 움직임 확인 (B)
   samples/              ← 테스트 그림 (파일명에 이름 금지, 예: s01_사람.png)
   docs/작업일지.md, docs/측정결과.md
 ```

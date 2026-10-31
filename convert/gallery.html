@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TURN'Y 샘플 모아보기</title>
+<style>
+  html, body { margin: 0; }
+  body {
+    font-family: system-ui, -apple-system, sans-serif;
+    color: #222;
+    background: #eef0f3;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 12px 16px;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  }
+  h1 { margin: 0; font-size: 20px; }
+  h1 small { font-weight: 400; color: #666; font-size: 14px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  button, select {
+    min-height: 40px;
+    padding: 0 12px;
+    font: inherit;
+    font-size: 15px;
+    border: 1px solid #c9ced6;
+    border-radius: 8px;
+    background: #f4f5f7;
+    cursor: pointer;
+  }
+  button[aria-pressed="true"] { border-color: #1e6fff; box-shadow: 0 0 0 2px #1e6fff; }
+  #pickFolder { background: #2e7d32; color: #fff; border-color: #2e7d32; }
+  .speed { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .speed b { min-width: 72px; font-variant-numeric: tabular-nums; }
+  #status { font-size: 14px; color: #555; }
+
+  main { padding: 16px; }
+  main.dragover { outline: 3px dashed #1e6fff; outline-offset: -8px; }
+  #empty {
+    padding: 64px 16px;
+    text-align: center;
+    color: #555;
+    font-size: 18px;
+    line-height: 1.6;
+  }
+  #grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background: #fff;
+    border-radius: 12px;
+    padding: 8px;
+  }
+  .card[hidden] { display: none; }
+  .stage {
+    height: 180px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    /* 투명한 곳이 보이게 체크무늬 배경 */
+    background: repeating-conic-gradient(#d9d9d9 0 25%, #ffffff 0 50%) 0 0 / 16px 16px;
+  }
+  .stage canvas { max-width: 100%; max-height: 100%; }
+  .name { font-size: 13px; word-break: break-all; }
+  .card select { min-height: 36px; }
+  .card.changed select { border-color: #fb8c00; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎞️ 샘플 모아보기 <small>그림은 이 PC 밖으로 보내지 않습니다</small></h1>
+  <div class="row">
+    <button type="button" id="pickFolder">📂 샘플 폴더 선택</button>
+    <button type="button" id="pickFiles">그림 여러 장 선택</button>
+    <input type="file" id="folder" webkitdirectory hidden>
+    <input type="file" id="files" accept="image/png,image/jpeg" multiple hidden>
+  </div>
+  <div class="row" id="filters"></div>
+  <label class="row">움직임
+    <select id="allKind">
+      <option value="">파일 이름대로</option>
+    </select>
+  </label>
+  <label class="speed">속도
+    <input type="range" id="speed" min="50" max="1000" step="10" value="200">
+    <b id="speedOut"></b>
+  </label>
+  <span id="status"></span>
+</header>
+
+<main id="drop">
+  <div id="empty">
+    <b>📂 샘플 폴더 선택</b>으로 <code>samples</code> 폴더를 고르거나,<br>
+    그림 파일들을 이 화면에 끌어놓으세요.<br>
+    <small>파일 이름(예: b01_사람_blue.png)의 두 번째 칸으로 종류를 먼저 정합니다.</small>
+  </div>
+  <div id="grid"></div>
+</main>
+
+<script src="motion.js"></script>
+<script>
+  const PREPARE_MAX = 800; // 크롭 전에 줄일 최대 크기 (25장도 빠르게)
+  const SHOW_MAX = 240;    // 카드에 보여줄 장면 크기
+
+  // 파일 이름의 두 번째 칸(예: b01_사람_blue.png → 사람)으로 움직임 종류를 먼저 정한다
+  const GUESS = {
+    나비: ['나비', '벌'],
+    동물: ['고양이', '강아지', '공룡', '병아리', '물고기', '심해어'],
+    사람: ['사람'],
+  };
+  function guessKind(fileName) {
+    const subject = fileName.replace(/\.[^.]+$/, '').split('_')[1] || '';
+    for (const [kind, words] of Object.entries(GUESS)) {
+      if (words.includes(subject)) return kind;
+    }
+    return '기타';
+  }
+
+  const $ = (id) => document.getElementById(id);
+  let cards = [];     // { name, guess, kind, cropped, frames, canvas, el, select }
+  let filter = '';    // '' = 전부
+  let step = 0;
+  let loadId = 0;     // 새로 불러오면 이전 불러오기는 멈춘다
+
+  // ---- 위쪽 버튼 ----
+  for (const [value, label] of [['', '전부'], ...Motion.KINDS.map((k) => [k, `${k}만`])]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.filter = value;
+    b.textContent = label;
+    $('filters').append(b);
+  }
+  for (const k of Motion.KINDS) {
+    const o = document.createElement('option');
+    o.value = k;
+    o.textContent = `모두 ${k} 움직임으로`;
+    $('allKind').append(o);
+  }
+  $('filters').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    filter = b.dataset.filter;
+    applyFilter();
+  });
+  $('allKind').addEventListener('change', () => {
+    for (const c of cards) setKind(c, $('allKind').value || c.guess);
+    applyFilter();
+  });
+
+  function applyFilter() {
+    for (const b of $('filters').children) b.setAttribute('aria-pressed', String(b.dataset.filter === filter));
+    let shown = 0;
+    for (const c of cards) {
+      c.el.hidden = filter !== '' && c.kind !== filter;
+      if (!c.el.hidden) shown++;
+    }
+    const counts = Motion.KINDS.map((k) => `${k} ${cards.filter((c) => c.kind === k).length}`).join(' · ');
+    $('status').textContent = cards.length ? `${shown}/${cards.length}장 보는 중 (${counts})` : '';
+  }
+  applyFilter();
+
+  // ---- 속도 ----
+  let timer = 0;
+  function startTimer() {
+    const ms = Number($('speed').value);
+    $('speedOut').textContent = `${(ms / 1000).toFixed(2)}초/장`;
+    clearInterval(timer);
+    timer = setInterval(() => { step++; drawAll(); }, ms);
+  }
+  $('speed').addEventListener('input', startTimer);
+  startTimer();
+
+  function drawCard(c) {
+    if (!c.frames) return;
+    const f = c.frames[Motion.ORDER[step % Motion.ORDER.length]];
+    c.canvas.width = f.width;
+    c.canvas.height = f.height;
+    c.canvas.getContext('2d').drawImage(f, 0, 0);
+  }
+  function drawAll() {
+    for (const c of cards) if (!c.el.hidden) drawCard(c);
+  }
+
+  function setKind(c, kind) {
+    c.kind = kind;
+    c.select.value = kind;
+    c.el.classList.toggle('changed', kind !== c.guess);
+    c.frames = c.cropped ? Motion.makeFrames(c.cropped, kind, SHOW_MAX) : null;
+    drawCard(c);
+  }
+
+  // ---- 불러오기 ----
+  function loadImage(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('열 수 없음')); };
+      img.src = url;
+    });
+  }
+
+  function makeCard(name) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    const stage = document.createElement('div');
+    stage.className = 'stage';
+    const canvas = document.createElement('canvas');
+    stage.append(canvas);
+    const label = document.createElement('div');
+    label.className = 'name';
+    label.textContent = name;
+    const select = document.createElement('select');
+    for (const k of Motion.KINDS) {
+      const o = document.createElement('option');
+      o.value = k;
+      o.textContent = k;
+      select.append(o);
+    }
+    el.append(stage, label, select);
+    const guess = guessKind(name);
+    const c = { name, guess, kind: guess, cropped: null, frames: null, canvas, el, select };
+    select.value = guess;
+    select.addEventListener('change', () => { setKind(c, select.value); applyFilter(); });
+    return c;
+  }
+
+  async function loadFiles(fileList) {
+    const files = [...fileList]
+      .filter((f) => ['image/png', 'image/jpeg'].includes(f.type))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+    if (!files.length) {
+      $('status').textContent = 'PNG나 JPG 그림이 없어요';
+      return;
+    }
+    const myId = ++loadId;
+    cards = files.map((f) => makeCard(f.name));
+    $('grid').replaceChildren(...cards.map((c) => c.el));
+    $('empty').hidden = true;
+    $('allKind').value = '';
+    applyFilter();
+
+    for (let i = 0; i < files.length; i++) {
+      if (myId !== loadId) return; // 그사이 다른 폴더를 골랐으면 멈춘다
+      $('status').textContent = `준비 중 ${i + 1}/${files.length}…`;
+      const c = cards[i];
+      try {
+        const img = await loadImage(files[i]);
+        const k = Math.min(1, PREPARE_MAX / Math.max(img.naturalWidth, img.naturalHeight));
+        const small = document.createElement('canvas');
+        small.width = Math.round(img.naturalWidth * k);
+        small.height = Math.round(img.naturalHeight * k);
+        small.getContext('2d').drawImage(img, 0, 0, small.width, small.height);
+        c.cropped = Motion.cropToDrawing(small) || small;
+        setKind(c, c.kind);
+      } catch {
+        c.el.querySelector('.name').textContent = `${c.name} (열 수 없음)`;
+      }
+      await new Promise((r) => setTimeout(r)); // 화면이 멈추지 않게 한 장씩 쉬어 간다
+    }
+    applyFilter();
+  }
+
+  $('pickFolder').addEventListener('click', () => $('folder').click());
+  $('pickFiles').addEventListener('click', () => $('files').click());
+  for (const id of ['folder', 'files']) {
+    $(id).addEventListener('change', () => {
+      loadFiles($(id).files);
+      $(id).value = ''; // 같은 폴더를 다시 골라도 불러오게
+    });
+  }
+
+  const drop = $('drop');
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('dragover'); });
+  drop.addEventListener('dragleave', (e) => {
+    if (!drop.contains(e.relatedTarget)) drop.classList.remove('dragover');
+  });
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.classList.remove('dragover');
+    loadFiles(e.dataTransfer.files);
+  });
+  // 화면 밖에 떨어뜨렸을 때 브라우저가 그림 파일로 넘어가 버리지 않게 막는다
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => e.preventDefault());
+</script>
+</body>
+</html>
