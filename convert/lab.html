@@ -85,6 +85,8 @@
 
   /* ---- 움직임 미리보기 ---- */
   #kinds { margin-bottom: 8px; }
+  .speed { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .speed b { min-width: 72px; font-variant-numeric: tabular-nums; }
   #motionBox, #strip figure {
     background: repeating-conic-gradient(#d9d9d9 0 25%, #ffffff 0 50%) 0 0 / 20px 20px;
     border-radius: 8px;
@@ -154,7 +156,12 @@
   <h2>결과</h2>
   <div id="resultBox"><span id="resultEmpty">아직 결과 없음</span></div>
   <h2 style="margin-top: 12px;">움직임 미리보기</h2>
-  <div class="row" id="kinds"></div>
+  <div class="row" id="kinds">
+    <label class="speed">속도
+      <input type="range" id="speed" min="50" max="1000" step="10" value="200">
+      <b id="speedOut"></b>
+    </label>
+  </div>
   <div id="motionBox"><canvas id="anim"></canvas></div>
   <div class="row" id="strip"></div>
 </section>
@@ -242,7 +249,6 @@
   renderColors([]);
 
   // ---- 움직임 미리보기: 종류 버튼 + 장면 3장 ----
-  const FRAME_MS = 200; // 장면 하나를 보여주는 시간
   const anim = $('anim');
   let motionKind = Motion.KINDS[0];
   let resultCanvas = null;
@@ -254,10 +260,10 @@
     b.type = 'button';
     b.dataset.kind = k;
     b.textContent = k;
-    $('kinds').append(b);
+    $('kinds').insertBefore(b, $('kinds').querySelector('.speed'));
   }
   function renderKinds() {
-    for (const b of $('kinds').children) b.setAttribute('aria-pressed', String(b.dataset.kind === motionKind));
+    for (const b of $('kinds').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.kind === motionKind));
   }
   $('kinds').addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -292,7 +298,16 @@
     anim.height = f.height;
     anim.getContext('2d').drawImage(f, 0, 0);
   }
-  setInterval(() => { step++; drawStep(); }, FRAME_MS);
+  // 속도 슬라이더: 장면 하나를 보여주는 시간(0.05초 ~ 1초)
+  let timer = 0;
+  function startTimer() {
+    const ms = Number($('speed').value);
+    $('speedOut').textContent = `${(ms / 1000).toFixed(2)}초/장`;
+    clearInterval(timer);
+    timer = setInterval(() => { step++; drawStep(); }, ms);
+  }
+  $('speed').addEventListener('input', startTimer);
+  startTimer();
 
   // ---- 그리기 칸 ----
   function resetPad(w, h) {
