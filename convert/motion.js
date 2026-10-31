@@ -48,17 +48,16 @@ const Motion = (() => {
   }
 
   // ---- 종류별 장면 3장 ----
-  const KINDS = ['나비', '동물', '사람', '기타'];
+  const KINDS = ['동물', '식물', '기타'];
   const ORDER = [0, 1, 2, 1]; // 장면 1→2→3→2→1… 왕복
   const DEG = Math.PI / 180;
 
   // sx·sy: 가로·세로 크기, angle: 기울기(도), lift: 위로 띄우기(그림 높이 대비, 음수면 아래로)
-  // pivot: 'center' = 가운데(나비의 세로 중심축), 'bottom' = 아래쪽 가운데
+  // shift: 옆으로 옮기기(그림 폭 대비, 음수면 왼쪽), pivot: 'center' = 가운데, 'bottom' = 아래쪽 가운데
   const MOVES = {
-    나비: { pivot: 'center', frames: [{ sx: 1 }, { sx: 0.6 }, { sx: 0.3 }] },
-    동물: { pivot: 'bottom', frames: [{ angle: -8 }, { angle: 0 }, { angle: 8 }] },
-    사람: { pivot: 'bottom', frames: [{ sx: 0.9, sy: 0.9, lift: -0.03 }, {}, { sx: 1.1, sy: 1.1, lift: 0.03 }] },
-    기타: { pivot: 'bottom', frames: [{ sx: 1.1, sy: 0.85 }, {}, { sx: 0.9, sy: 1.15 }] },
+    동물: { pivot: 'bottom', frames: [{ shift: -0.15 }, {}, { shift: 0.15 }] },                               // 좌우로 이동
+    식물: { pivot: 'bottom', frames: [{ sx: 0.9, sy: 0.9, lift: -0.03 }, {}, { sx: 1.1, sy: 1.1, lift: 0.03 }] }, // 커졌다 작아졌다
+    기타: { pivot: 'bottom', frames: [{ angle: -8 }, { angle: 0 }, { angle: 8 }] },                           // 좌우로 기울기
   };
 
   // 원본 1장으로 장면 3장(캔버스)을 만든다. 3장은 모두 같은 크기라서 바꿔 보여도 흔들리지 않는다.
@@ -74,6 +73,7 @@ const Motion = (() => {
       sx: f.sx ?? 1,
       sy: f.sy ?? 1,
       a: (f.angle ?? 0) * DEG,
+      dx: (f.shift ?? 0) * w,
       dy: -(f.lift ?? 0) * h,
     }));
 
@@ -83,7 +83,7 @@ const Motion = (() => {
     for (const s of steps) {
       const cos = Math.cos(s.a), sin = Math.sin(s.a);
       for (const [x, y] of corners) {
-        const X = cos * s.sx * x - sin * s.sy * y;
+        const X = cos * s.sx * x - sin * s.sy * y + s.dx;
         const Y = sin * s.sx * x + cos * s.sy * y + s.dy;
         minX = Math.min(minX, X); maxX = Math.max(maxX, X);
         minY = Math.min(minY, Y); maxY = Math.max(maxY, Y);
@@ -95,7 +95,7 @@ const Motion = (() => {
       c.width = Math.ceil(maxX - minX);
       c.height = Math.ceil(maxY - minY);
       const ctx = c.getContext('2d');
-      ctx.translate(-minX, -minY + s.dy);
+      ctx.translate(-minX + s.dx, -minY + s.dy);
       ctx.rotate(s.a);
       ctx.scale(s.sx, s.sy);
       ctx.drawImage(src, -px, -py, w, h);
