@@ -47,5 +47,61 @@ const Motion = (() => {
     return out;
   }
 
-  return { findDrawingBox, cropToDrawing };
+  // ---- 종류별 장면 3장 ----
+  const KINDS = ['나비', '동물', '사람', '기타'];
+  const ORDER = [0, 1, 2, 1]; // 장면 1→2→3→2→1… 왕복
+  const DEG = Math.PI / 180;
+
+  // sx·sy: 가로·세로 크기, angle: 기울기(도), lift: 위로 띄우기(그림 높이 대비, 음수면 아래로)
+  // pivot: 'center' = 가운데(나비의 세로 중심축), 'bottom' = 아래쪽 가운데
+  const MOVES = {
+    나비: { pivot: 'center', frames: [{ sx: 1 }, { sx: 0.6 }, { sx: 0.3 }] },
+    동물: { pivot: 'bottom', frames: [{ angle: -8 }, { angle: 0 }, { angle: 8 }] },
+    사람: { pivot: 'bottom', frames: [{ sx: 0.9, sy: 0.9, lift: -0.03 }, {}, { sx: 1.1, sy: 1.1, lift: 0.03 }] },
+    기타: { pivot: 'bottom', frames: [{ sx: 1.1, sy: 0.85 }, {}, { sx: 0.9, sy: 1.15 }] },
+  };
+
+  // 원본 1장으로 장면 3장(캔버스)을 만든다. 3장은 모두 같은 크기라서 바꿔 보여도 흔들리지 않는다.
+  // maxSide: 화면용으로 줄일 최대 크기(픽셀)
+  function makeFrames(src, kind, maxSide = Infinity) {
+    const move = MOVES[kind] || MOVES.기타;
+    const k = Math.min(1, maxSide / Math.max(src.width, src.height));
+    const w = src.width * k;
+    const h = src.height * k;
+    const px = w / 2;
+    const py = move.pivot === 'center' ? h / 2 : h;
+    const steps = move.frames.map((f) => ({
+      sx: f.sx ?? 1,
+      sy: f.sy ?? 1,
+      a: (f.angle ?? 0) * DEG,
+      dy: -(f.lift ?? 0) * h,
+    }));
+
+    // 3장이 모두 들어가는 판 크기 구하기 (기울이거나 커져도 잘리지 않게)
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const corners = [[-px, -py], [w - px, -py], [-px, h - py], [w - px, h - py]];
+    for (const s of steps) {
+      const cos = Math.cos(s.a), sin = Math.sin(s.a);
+      for (const [x, y] of corners) {
+        const X = cos * s.sx * x - sin * s.sy * y;
+        const Y = sin * s.sx * x + cos * s.sy * y + s.dy;
+        minX = Math.min(minX, X); maxX = Math.max(maxX, X);
+        minY = Math.min(minY, Y); maxY = Math.max(maxY, Y);
+      }
+    }
+
+    return steps.map((s) => {
+      const c = document.createElement('canvas');
+      c.width = Math.ceil(maxX - minX);
+      c.height = Math.ceil(maxY - minY);
+      const ctx = c.getContext('2d');
+      ctx.translate(-minX, -minY + s.dy);
+      ctx.rotate(s.a);
+      ctx.scale(s.sx, s.sy);
+      ctx.drawImage(src, -px, -py, w, h);
+      return c;
+    });
+  }
+
+  return { findDrawingBox, cropToDrawing, KINDS, ORDER, makeFrames };
 })();
