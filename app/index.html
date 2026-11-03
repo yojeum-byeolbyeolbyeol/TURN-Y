@@ -143,28 +143,21 @@
   }
 
   /* ---- 완성 화면 ---- */
+  /* 흰 배경 + 움직이는 그림만. 처음으로는 화면을 2초 길게 누른다 */
   #screen-done {
-    flex-direction: column;
+    background: #fff;
     align-items: center;
     justify-content: center;
-    gap: 16px;
   }
-  #screen-done h1 { margin: 0; font-size: 40px; }
-  #doneBell { font-size: 24px; font-weight: 700; }
+  #converting { font-size: 32px; font-weight: 700; color: #888; }
   #result {
-    width: 64vw;
-    height: 50vh;
-    box-sizing: border-box;
-    padding: 16px 16px 6%;
+    position: absolute;
+    inset: 5%;
     display: flex;
-    align-items: flex-end;        /* 캐릭터가 바닥에 서 있게 */
+    align-items: center;
     justify-content: center;
-    border-radius: 24px;
-    /* 연한 벽 + 바닥 */
-    background: linear-gradient(#fffaf0 0 72%, #eadfc8 72% 100%);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
   }
-  #anim { display: block; max-width: 100%; max-height: 100%; }
+  #anim { display: block; width: 100%; height: 100%; object-fit: contain; }
   #charInfo {
     position: absolute;
     right: 16px;
@@ -181,15 +174,6 @@
     height: 14px;
     border-radius: 50%;
     box-shadow: 0 0 0 1px #ccc;
-  }
-
-  #restart {
-    min-width: 200px;
-    height: 64px;
-    border-radius: 16px;
-    background: #222;
-    color: #fff;
-    font-size: 24px;
   }
 
   /* ---- 확인 창, 알림 ---- */
@@ -303,14 +287,13 @@
 
 <!-- 3. 완성 화면: 캐릭터가 움직인다 -->
 <section id="screen-done" class="screen" hidden>
-  <h1 id="doneTitle">🎉 캐릭터 완성!</h1>
-  <div id="doneBell"></div>
+  <div id="converting">✨ 바꾸는 중…</div>
   <div id="result"><canvas id="anim"></canvas></div>
+  <!-- 개발용 정보: PC 미리보기(?preview=1)에서만 보인다 -->
   <div id="charInfo" hidden>
     <div id="colorsOut"></div>
     <div id="charMeta"></div>
   </div>
-  <button type="button" id="restart">처음으로</button>
 </section>
 
 <div id="dialog" hidden>
@@ -659,11 +642,9 @@
     copy.getContext('2d').drawImage(canvas, 0, 0); // 투명 배경 그대로 복사
     finished = { bell: Number(bellInput), canvas: copy, motionKind: null, character: null, recognition: null };
 
-    $('doneTitle').textContent = '✨ 캐릭터로 바꾸는 중…';
-    $('doneBell').textContent = `🔔 ${bellInput}번`;
     stopMotion();
+    $('converting').hidden = false;
     $('charInfo').hidden = true;
-    $('restart').disabled = true;
     show('done');
     // '바꾸는 중'이 먼저 화면에 보이게 잠깐 기다린다 (화면이 가려져 있어도 0.1초 뒤에는 넘어간다)
     await new Promise((r) => {
@@ -680,6 +661,7 @@
 
     // 캐릭터 1장으로 인식된 종류의 장면 3장을 만들어 움직인다 (convert/motion.js)
     const frames = Motion.makeFrames(await blobToCanvas(character.image), motionKind, MOTION_MAX);
+    $('converting').hidden = true;
     playMotion(frames);
 
     $('colorsOut').replaceChildren(...character.colors.map((c) => {
@@ -694,12 +676,14 @@
       : '인식 못 함';
     $('charMeta').textContent =
       `움직임: ${motionKind} · 인식: ${seen} · 변환 ${(character.ms / 1000).toFixed(2)}초`;
-    $('charInfo').hidden = false;
-    $('doneTitle').textContent = '🎉 캐릭터 완성!';
-    $('restart').disabled = false;
+    $('charInfo').hidden = !isPreview;
   }
 
-  $('restart').addEventListener('click', () => {
+  // ---- 처음으로: 완성 화면 아무 곳이나 2초 길게 누르기 (직원용. 아이가 톡톡 쳐서는 넘어가지 않는다) ----
+  const HOLD_MS = 2000;
+  let holdTimer = 0;
+
+  function goHome() {
     // 그림은 밖으로 보내지 않고, 처음으로 가면 지운다
     stopMotion();
     finished = null;
@@ -707,7 +691,16 @@
     bellInput = '';
     renderBell();
     show('bell');
+  }
+
+  $('screen-done').addEventListener('pointerdown', () => {
+    if (!finished || !finished.character) return; // 바꾸는 중에는 무시
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(goHome, HOLD_MS);
   });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+    $('screen-done').addEventListener(type, () => clearTimeout(holdTimer));
+  }
 
   // ---- 확인 창, 알림 ----
   function ask(text, yesLabel, noLabel) {
