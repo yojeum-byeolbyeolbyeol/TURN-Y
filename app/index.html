@@ -6,6 +6,14 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>TURN'Y</title>
 <style>
+  /* 11/5 결정: 큰 칠판 하나에 여러 아이가 같이 그린다. 펜 하나 = 진동벨 하나(펜 번호 = 캐릭터 번호).
+     지금은 전자칠판이 없어서 아이패드 화면으로 대신하고, 펜 구별은 아래쪽 '펜 꽂이'로 대신한다.
+     펜마다 그림이 따로이고, 그림마다 오른쪽 아래 ✓를 누르거나 그 펜으로 10초 동안 안 그리면
+     그 그림만 뽑아 캐릭터로 바꾸고 그린 자리에서 움직이기 시작한다.
+     캐릭터 하나는 30분 동안 있다. 10분마다 색과 움직임이 바뀐다:
+       0~10분 파랑·자유롭게 / 10~20분 노랑·줄 근처 / 20~30분 빨강·위쪽에 번호 순서로 줄
+     마지막 10초는 깜빡이고, 30분이 되면 입장 처리 때처럼 화면 오른쪽 밖으로 걸어 나간다.
+     ?staff=1 (= /wall) 이면 직원 화면: 그리기 없이 보기만 하고, 캐릭터를 2초 길게 누르면 입장 처리. */
   html, body {
     margin: 0;
     height: 100%;
@@ -19,70 +27,21 @@
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none; /* 길게 누르면 뜨는 메뉴 막기 */
-    font-family: -apple-system, system-ui, sans-serif;
+    font-family: -apple-system, system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
     color: #222;
-    background: #f3efe6;
+    background: #fff;            /* 칠판 = 흰 화면 하나 */
   }
-  button {
-    font: inherit;
-    color: inherit;
-    border: 0;
-    cursor: pointer;
-  }
-  button:disabled { opacity: 0.35; cursor: default; }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer; padding: 0; }
   [hidden] { display: none !important; }
 
-  .screen {
+  /* 층 순서 (아래 → 위): 캐릭터 → 바뀌는 중인 그림 → 그리기 → ✓ 버튼들 → 펜 꽂이 → 안내 글 */
+  #stage, #ghosts, #checks { position: absolute; inset: 0; pointer-events: none; }
+  #ghosts canvas {
     position: absolute;
     inset: 0;
-    display: flex;
-  }
-
-  /* ---- 벨 번호 화면 ---- */
-  #screen-bell {
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-  }
-  #screen-bell h1 { margin: 0; font-size: 36px; }
-  #bellDisplay {
-    min-width: 200px;
-    height: 88px;
-    line-height: 88px;
-    font-size: 64px;
-    font-weight: 700;
-    text-align: center;
-    background: #fff;
-    border-radius: 20px;
-  }
-  .hint { font-size: 18px; color: #666; }
-  #keypad {
-    display: grid;
-    grid-template-columns: repeat(3, 104px);
-    gap: 12px;
-    margin-top: 8px;
-  }
-  #keypad button {
-    height: 80px;
-    font-size: 36px;
-    font-weight: 700;
-    background: #fff;
-    border-radius: 18px;
-    box-shadow: 0 2px 0 rgba(0, 0, 0, 0.12);
-  }
-  #keypad button[data-key="back"] { font-size: 28px; }
-  #keypad button[data-key="ok"] { background: #2e7d32; color: #fff; font-size: 28px; }
-
-  /* ---- 그림 화면 ---- */
-  #screen-draw { padding: 12px; gap: 12px; box-sizing: border-box; }
-  #paper {
-    flex: 1;
-    position: relative;
-    background: #fff;            /* 화면에서만 흰 종이로 보인다. 캔버스는 투명 */
-    border-radius: 16px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
-    overflow: hidden;
+    width: 100%;
+    height: 100%;
+    transition: opacity 0.4s ease;
   }
   #pad {
     position: absolute;
@@ -91,92 +50,87 @@
     height: 100%;
     display: block;
     touch-action: none;
+    background: transparent;     /* 캔버스는 투명. 아래 캐릭터가 비쳐 보인다 */
   }
-  #bellTag {
+
+  .char { position: absolute; left: 0; top: 0; will-change: transform; }
+  .char .inner { position: absolute; inset: 0; transition: opacity 0.4s ease; }
+  .char.new .inner { opacity: 0; }  /* 나타날 때 스르르 */
+  .char.blink .inner { animation: blink 0.5s ease-in-out infinite alternate; } /* 마지막 10초 */
+  .char.leaving .inner { opacity: 0; transition: opacity 3s ease-in; } /* 입장·30분 끝: 걸어 나가며 점점 흐려짐 */
+  @keyframes blink { from { opacity: 1; } to { opacity: 0.12; } }
+  .char canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .bell {
     position: absolute;
-    top: 10px;
-    left: 12px;
-    pointer-events: none;
-    font-size: 22px;
-    font-weight: 700;
-    background: rgba(255, 255, 255, 0.85);
-    border-radius: 10px;
-    padding: 4px 10px;
+    left: 0;
+    top: 0;
+    padding: 0.1em 0.6em;
+    border-radius: 999px;
+    background: var(--pen, #2e7d32); /* 펜 색 */
+    color: var(--ink, #fff);
+    font-size: var(--bell-size, 20px);
+    font-weight: 800;
+    white-space: nowrap;
   }
-  #tools {
-    width: 176px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .label { font-size: 14px; color: #555; margin-top: 4px; }
-  .grid3 {
-    display: grid;
-    grid-template-columns: repeat(3, 52px);
-    gap: 10px;
-  }
-  .tool {
-    width: 52px;
-    height: 52px;
-    padding: 0;
-    border-radius: 14px;
-    background: #fff;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    font-size: 22px;
-    line-height: 1;
-  }
-  .tool small { font-size: 11px; margin-top: 3px; white-space: nowrap; letter-spacing: -0.5px; }
-  .tool[aria-pressed="true"] { box-shadow: 0 0 0 3px #f3efe6, 0 0 0 6px #1e6fff; }
-  .color { border-radius: 50%; }
-  .dot { display: block; border-radius: 50%; background: #222; }
-  #done {
-    margin-top: auto;
+  .bell:empty { display: none; }
+
+  /* ✓ 버튼: 그림마다 하나, 그 그림 오른쪽 아래에 그 펜 색으로 */
+  .check {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 72px;
     height: 72px;
-    border-radius: 16px;
-    background: #2e7d32;
-    color: #fff;
-    font-size: 26px;
-    font-weight: 700;
-  }
-
-  /* ---- 완성 화면 ---- */
-  /* 흰 배경 + 움직이는 그림만. 처음으로는 화면을 2초 길게 누른다 */
-  #screen-done {
-    background: #fff;
-    align-items: center;
-    justify-content: center;
-  }
-  #converting { font-size: 32px; font-weight: 700; color: #888; }
-  #result {
-    position: absolute;
-    inset: 5%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  #anim { display: block; width: 100%; height: 100%; object-fit: contain; }
-  #charInfo {
-    position: absolute;
-    right: 16px;
-    bottom: 12px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    color: #999;               /* 개발용 정보라 작게 */
-  }
-  #colorsOut { display: flex; gap: 4px; }
-  .swatch {
-    width: 14px;
-    height: 14px;
     border-radius: 50%;
-    box-shadow: 0 0 0 1px #ccc;
+    background: var(--pen);
+    color: var(--ink);
+    font-size: 40px;
+    font-weight: 800;
+    line-height: 72px;
+    text-align: center;
+    box-shadow: 0 0 0 4px #fff, 0 3px 12px rgba(0, 0, 0, 0.3);
+    pointer-events: auto;
+    touch-action: manipulation;
+  }
+  .check:active { filter: brightness(0.85); }
+
+  /* 펜 꽂이 (아이패드 시연용. 전자칠판에서는 칠판이 펜 번호를 알려 주므로 없앤다) */
+  #tray {
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 8px;
+    padding: 10px 12px 8px;
+    background: rgba(255, 255, 255, 0.94);
+    border-radius: 18px;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14);
+  }
+  .pen {
+    width: 56px;
+    height: 64px;
+    border-radius: 14px;
+    background: #f2f2f2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    transition: transform 0.15s ease;
+    touch-action: none;
+  }
+  .pen .tip { width: 26px; height: 26px; border-radius: 50%; background: var(--pen); }
+  .pen .no { font-size: 16px; font-weight: 800; color: #333; line-height: 1; }
+  .pen[aria-pressed="true"] {
+    background: #fff;
+    transform: translateY(-8px);
+    box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--pen);
   }
 
-  /* ---- 확인 창, 알림 ---- */
+  /* 직원 화면: 캐릭터를 길게 누를 수 있다 */
+  body.staff .char { pointer-events: auto; cursor: pointer; }
+  body.staff .char.holding .bell { box-shadow: 0 0 0 4px #fff, 0 0 0 8px #c62828; }
   #dialog {
     position: absolute;
     inset: 0;
@@ -184,27 +138,32 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    z-index: 10;
   }
-  #dialog .box {
-    background: #fff;
-    border-radius: 20px;
-    padding: 32px;
-    text-align: center;
-  }
+  #dialog .box { background: #fff; border-radius: 20px; padding: 32px; text-align: center; }
   #dialogText { margin: 0 0 24px; font-size: 30px; font-weight: 700; }
   #dialog .row { display: flex; gap: 16px; justify-content: center; }
-  #dialog button {
-    min-width: 160px;
-    height: 64px;
-    border-radius: 16px;
-    font-size: 22px;
-  }
+  #dialog button { min-width: 160px; height: 64px; border-radius: 16px; font-size: 22px; }
   #dialogNo { background: #e6e6e6; }
   #dialogYes { background: #2e7d32; color: #fff; }
+
+  /* 직원용 정보: 문제가 있을 때, 직원 화면, 미리보기(?preview=1)에서만 작게 보인다 */
+  #status {
+    position: absolute;
+    right: 12px;
+    bottom: 10px;
+    max-width: 60%;
+    text-align: right;
+    font-size: 13px;
+    color: #9a9a9a;
+    pointer-events: none;
+  }
+  body:not(.staff) #status { top: 10px; bottom: auto; } /* 칠판에서는 펜 꽂이를 피해 위쪽 */
+  #status.bad { color: #c62828; font-weight: 700; font-size: 16px; }
   #toast {
     position: absolute;
     left: 50%;
-    bottom: 32px;
+    bottom: 100px;
     transform: translateX(-50%);
     background: #222;
     color: #fff;
@@ -213,7 +172,6 @@
     padding: 12px 20px;
     pointer-events: none;
   }
-
   #previewBadge {
     position: absolute;
     bottom: 12px;
@@ -236,66 +194,26 @@
     justify-content: center;
     text-align: center;
   }
-  @media (orientation: portrait) {
+  @media (orientation: portrait) and (pointer: coarse) {
     #portrait { display: flex; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #ghosts canvas, .char .inner, .pen { transition: none; }
+    .char.blink .inner { animation: none; opacity: 0.4; }
   }
 </style>
 </head>
 <body>
 
-<!-- 1. 벨 번호 화면 -->
-<section id="screen-bell" class="screen">
-  <h1>🔔 벨 번호를 눌러주세요</h1>
-  <div id="bellDisplay">–</div>
-  <div class="hint">1번 ~ 20번</div>
-  <div id="keypad">
-    <button type="button" data-key="1">1</button>
-    <button type="button" data-key="2">2</button>
-    <button type="button" data-key="3">3</button>
-    <button type="button" data-key="4">4</button>
-    <button type="button" data-key="5">5</button>
-    <button type="button" data-key="6">6</button>
-    <button type="button" data-key="7">7</button>
-    <button type="button" data-key="8">8</button>
-    <button type="button" data-key="9">9</button>
-    <button type="button" data-key="back" aria-label="지우기">⌫</button>
-    <button type="button" data-key="0">0</button>
-    <button type="button" data-key="ok" id="bellOk" disabled>확인</button>
-  </div>
-</section>
-
-<!-- 2. 그림 화면 -->
-<section id="screen-draw" class="screen" hidden>
-  <div id="paper">
-    <canvas id="pad"></canvas>
-    <div id="bellTag">🔔 –번</div>
-  </div>
-  <div id="tools">
-    <div class="label">색</div>
-    <div id="colors" class="grid3"></div>
-    <div class="label">굵기</div>
-    <div id="sizes" class="grid3"></div>
-    <div class="label">도구</div>
-    <div class="grid3">
-      <button type="button" class="tool" id="eraser" aria-pressed="false">🧽<small>지우개</small></button>
-      <button type="button" class="tool" id="undo">↩️<small>되돌리기</small></button>
-      <button type="button" class="tool" id="clearAll">🗑️<small>전부</small></button>
-    </div>
-    <button type="button" id="done">✅ 완료</button>
-  </div>
-</section>
-
-<!-- 3. 완성 화면: 캐릭터가 움직인다 -->
-<section id="screen-done" class="screen" hidden>
-  <div id="converting">✨ 바꾸는 중…</div>
-  <div id="result"><canvas id="anim"></canvas></div>
-  <!-- 개발용 정보: PC 미리보기(?preview=1)에서만 보인다 -->
-  <div id="charInfo" hidden>
-    <div id="colorsOut"></div>
-    <div id="charMeta"></div>
-  </div>
-</section>
-
+<div id="stage"></div>
+<div id="ghosts"></div>
+<canvas id="pad"></canvas>
+<div id="checks"></div>
+<div id="tray" role="toolbar" aria-label="펜 꽂이"></div>
+<div id="status" hidden></div>
+<div id="toast" hidden></div>
+<div id="previewBadge" hidden></div>
+<div id="portrait">아이패드를 가로로 돌려주세요 ↻</div>
 <div id="dialog" hidden>
   <div class="box">
     <p id="dialogText"></p>
@@ -305,182 +223,184 @@
     </div>
   </div>
 </div>
-<div id="toast" hidden></div>
-<div id="previewBadge" hidden>미리보기 모드 · 마우스 = 펜</div>
-<div id="portrait">아이패드를 가로로 돌려주세요 ↻</div>
 
 <script src="../convert/character.js"></script>
 <script src="../convert/motion.js"></script>
-<!-- 그림 인식: ml5는 커서(수 MB) 앱 화면이 먼저 뜨도록 defer로 나중에 받는다. 버전 고정 -->
+<!-- 그림 인식: ml5는 커서(수 MB) 화면이 먼저 뜨도록 defer로 나중에 받는다. 버전 고정 -->
 <script src="https://unpkg.com/ml5@1.4.0/dist/ml5.js" defer></script>
 <script src="../convert/recognize.js" defer></script>
 <script>
-  const BELL_MAX = 20;
-  const PALM_GRACE_MS = 500; // 펜을 뗀 뒤 이 시간 동안은 손가락 터치도 무시
-  const COLORS = [
-    { name: '검정', value: '#222222' },
-    { name: '빨강', value: '#e53935' },
-    { name: '주황', value: '#fb8c00' },
-    { name: '노랑', value: '#fdd835' },
-    { name: '초록', value: '#43a047' },
-    { name: '파랑', value: '#1e88e5' },
-    { name: '보라', value: '#8e24aa' },
-    { name: '갈색', value: '#8d6e63' },
+  // ===== 펜 = 진동벨 (11/5 결정). 펜 번호가 곧 캐릭터 번호 =====
+  // 색은 그리기 팔레트 색. ink = 펜 색 위에 쓰는 글자 색
+  const PENS = [
+    { no: 1, name: '빨강', color: '#e53935', ink: '#fff' },
+    { no: 2, name: '주황', color: '#fb8c00', ink: '#fff' },
+    { no: 3, name: '노랑', color: '#fdd835', ink: '#222' },
+    { no: 4, name: '초록', color: '#43a047', ink: '#fff' },
+    { no: 5, name: '파랑', color: '#1e88e5', ink: '#fff' },
+    { no: 6, name: '보라', color: '#8e24aa', ink: '#fff' },
+    { no: 7, name: '갈색', color: '#8d6e63', ink: '#fff' },
+    { no: 8, name: '검정', color: '#222222', ink: '#fff' },
   ];
-  const SIZES = [
-    { name: '가늘게', px: 4 },
-    { name: '보통', px: 10 },
-    { name: '굵게', px: 20 },
-  ];
+  const penOf = (no) => PENS.find((p) => p.no === no) || null;
 
-  // preview.html에서 열면(?preview=1) 마우스를 펜처럼 다룬다
-  const isPreview = new URLSearchParams(location.search).get('preview') === '1';
-  if (isPreview) document.getElementById('previewBadge').hidden = false;
+  // ===== 캐릭터의 30분 (11/5 결정) =====
+  const MIN = 60 * 1000;
+  const LIFE_MS = 30 * MIN;      // 캐릭터 하나가 있는 시간
+  const STAGE_MS = 10 * MIN;     // 10분마다 색·움직임이 바뀐다
+  const BLINK_MS = 10 * 1000;    // 사라지기 전 깜빡이는 시간 (진짜 시간 10초. 빠르게 보기에서도 10초)
+  const colorOfName = (name) => PENS.find((p) => p.name === name).color;
+  const STAGE_COLORS = ['파랑', '노랑', '빨강'].map(colorOfName); // 0~10분, 10~20분, 20~30분
+  const NEAR_LINE_FY = 0.35;     // 10~20분: 화면 위쪽 35% 안에서만 왔다갔다 (줄 근처)
+  const NEAR_LINE_FX = 0.15;     // 10~20분: 자기 줄 자리에서 좌우로 이만큼까지만
 
+  // ===== 숫자 =====
+  const LINE_PX = 10;            // 선 굵기 (예전 '보통')
+  const PALM_GRACE_MS = 500;     // 펜을 뗀 뒤 이 시간 동안은 손가락 터치도 무시
+  const IDLE_MS = 10000;         // 그 펜으로 마지막 선을 그은 뒤 이만큼 안 그리면 자동으로 캐릭터로
+  const CHECK_SIZE = 72;         // ✓ 버튼 크기(px)
+  const TRAY_SPACE = 100;        // ✓가 펜 꽂이와 겹치지 않게 화면 아래에 비워 둘 높이
+  const RECOGNIZE_WAIT_MS = 5000; // 그림 인식이 이보다 오래 걸리면 기다리지 않고 기타로
+  const HOLD_MS = 2000;          // 직원 화면: 캐릭터를 이만큼 길게 누르면 입장 처리 확인 창
+
+  // 캐릭터 움직임 (11/3 결정과 같은 숫자)
+  const WANDER_EVERY_MS = 5000;
+  const WALK_MS = 1500;
+  const RESIZE_MS = 600;
+  const EDGE_GAP = 0.03;
+  const MIN_STEP = 0.35;
+  const MOTION_MS = 200;
+  const FRAME_MAX = 480;         // 장면 최대 크기(픽셀). 여러 명이 같이 움직이므로 메모리를 아낀다
+  const COLOR_FADE_MS = 600;     // 색이 바뀔 때 스르르 바뀌는 시간
+  const EXIT_MS = 3000;          // 입장 처리: 화면 오른쪽(문 쪽) 밖으로 걸어 나가는 시간 (11/5 결정)
+
+  // 캐릭터 크기 (화면 높이 대비): 1명 45% → 많아질수록 작게 [11/4 임시값]
+  function charSize(n) {
+    if (n <= 1) return 0.45;
+    if (n === 2) return 0.40;
+    if (n <= 4) return 0.34;
+    if (n <= 6) return 0.28;
+    if (n <= 9) return 0.24;
+    return 0.20;
+  }
+
+  // PC 서버(server.py)로 열었을 때만 직원 화면(/wall)과 주고받는다.
+  // preview.html·더블클릭(file://)으로 열면 이 화면 혼자 동작한다.
+  const SERVER_ON = location.protocol === 'http:' || location.protocol === 'https:';
+  const POLL_MS = 700;
+  const SEND_MAX = 480;
+
+  const params = new URLSearchParams(location.search);
+  const isPreview = params.get('preview') === '1';
+  const isStaff = params.get('staff') === '1';          // 직원 화면 (/wall)
+  const showDev = isPreview || params.get('dev') === '1';
+  const urlSpeed = Math.min(120, Math.max(1, Number(params.get('speed')) || 1)); // 시연용 빠르게 보기
   const $ = (id) => document.getElementById(id);
 
-  let bellInput = '';
-  let tool = { color: COLORS[0].value, size: SIZES[1].px, eraser: false };
-  let strokes = [];          // 되돌리기를 위해 그린 선을 모두 기억한다
-  let finished = null;       // { bell, canvas } — 다음 단계에서 makeCharacter(canvas)에 넘긴다
-
-  // ---- 화면 전환 ----
-  function show(name) {
-    for (const s of document.querySelectorAll('.screen')) {
-      s.hidden = s.id !== 'screen-' + name;
-    }
-    if (name === 'draw') resizeCanvas();
+  if (isStaff) {
+    document.body.classList.add('staff');
+    $('pad').hidden = true;
+    $('tray').hidden = true;
   }
+  if (isPreview && !isStaff) { $('previewBadge').textContent = '미리보기 모드 · 마우스 = 펜'; $('previewBadge').hidden = false; }
+  if (urlSpeed > 1) { $('previewBadge').textContent = `빠르게 보기 ${urlSpeed}배`; $('previewBadge').hidden = false; }
 
-  // ---- 1. 벨 번호 ----
-  function renderBell() {
-    $('bellDisplay').textContent = bellInput || '–';
-    $('bellOk').disabled = bellInput === '';
-  }
+  // ===== 시계: 서버 시계 × 속도. 서버가 없으면 이 화면 시계 =====
+  let clock = { v: Date.now(), at: Date.now(), speed: urlSpeed };
+  const vnow = () => clock.v + (Date.now() - clock.at) * clock.speed;
 
-  $('keypad').addEventListener('click', (e) => {
-    const key = e.target.closest('button')?.dataset.key;
-    if (!key) return;
-    if (key === 'back') {
-      bellInput = bellInput.slice(0, -1);
-    } else if (key === 'ok') {
-      if (bellInput) startDrawing();
-      return;
-    } else {
-      const next = bellInput + key;
-      const n = Number(next);
-      if (next[0] !== '0' && n >= 1 && n <= BELL_MAX) bellInput = next; // 0으로 시작하거나 20보다 크면 무시
-    }
-    renderBell();
-  });
+  // ===== 펜 꽂이 =====
+  let currentPen = PENS[0]; // 처음에는 1번 펜
 
-  function startDrawing() {
-    strokes = [];
-    $('bellTag').textContent = `🔔 ${bellInput}번`;
-    show('draw');
-  }
-
-  // ---- 2. 도구 ----
-  for (const c of COLORS) {
+  for (const p of PENS) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'tool color';
-    b.style.background = c.value;
-    b.setAttribute('aria-label', c.name);
-    b.dataset.color = c.value;
-    $('colors').append(b);
+    b.className = 'pen';
+    b.dataset.no = p.no;
+    b.style.setProperty('--pen', p.color);
+    b.setAttribute('aria-label', `${p.no}번 펜 (${p.name})`);
+    const tip = document.createElement('span');
+    tip.className = 'tip';
+    const no = document.createElement('span');
+    no.className = 'no';
+    no.textContent = p.no;
+    b.append(tip, no);
+    $('tray').append(b);
   }
-  for (const s of SIZES) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'tool';
-    b.setAttribute('aria-label', s.name);
-    b.dataset.size = s.px;
-    const dot = document.createElement('span');
-    dot.className = 'dot';
-    dot.style.width = dot.style.height = Math.min(s.px + 2, 26) + 'px';
-    b.append(dot);
-    $('sizes').append(b);
-  }
-
-  function renderTools() {
-    for (const b of $('colors').children) {
-      b.setAttribute('aria-pressed', String(!tool.eraser && b.dataset.color === tool.color));
+  function renderTray() {
+    for (const b of $('tray').children) {
+      b.setAttribute('aria-pressed', String(Number(b.dataset.no) === currentPen.no));
     }
-    for (const b of $('sizes').children) {
-      b.setAttribute('aria-pressed', String(Number(b.dataset.size) === tool.size));
-    }
-    $('eraser').setAttribute('aria-pressed', String(tool.eraser));
   }
-
-  $('colors').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
+  // 누르는 순간 바꾼다. 펜으로 그리는 중 손바닥이 꽂이에 닿아도 펜이 바뀌지 않게 막는다
+  $('tray').addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('.pen');
     if (!b) return;
-    tool.color = b.dataset.color;
-    tool.eraser = false;
-    renderTools();
+    e.preventDefault();
+    if (isPalm(kindOf(e))) return;
+    currentPen = penOf(Number(b.dataset.no));
+    renderTray();
   });
-  $('sizes').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    tool.size = Number(b.dataset.size);
-    renderTools();
-  });
-  $('eraser').addEventListener('click', () => {
-    tool.eraser = !tool.eraser;
-    renderTools();
-  });
-  $('undo').addEventListener('click', () => {
-    if (active.size) return; // 그리는 중에는 되돌리지 않는다
-    strokes.pop();
-    redraw();
-  });
-  $('clearAll').addEventListener('click', async () => {
-    if (!strokes.length) return;
-    if (await ask('그림을 전부 지울까요?', '지우기', '취소')) {
-      strokes = [];
-      redraw();
-    }
-  });
-  $('done').addEventListener('click', async () => {
-    if (!strokes.some((s) => !s.eraser)) {
-      toast('먼저 그림을 그려주세요');
-      return;
-    }
-    if (await ask('다 그렸어요?', '네, 다 그렸어요', '더 그릴래요')) finish();
-  });
-  renderTools();
+  renderTray();
 
-  // ---- 그림판 ----
-  const canvas = $('pad');
-  const ctx = canvas.getContext('2d');
+  // ===== 그리기: 펜마다 그림이 따로 =====
+  const pad = $('pad');
+  const ctx = pad.getContext('2d');
   let dpr = 1;
+  const sheets = new Map(); // 펜 번호 → { pen, strokes, idleTimer, check } (지금 그리고 있는 그림)
 
-  function resizeCanvas() {
-    const r = canvas.getBoundingClientRect();
+  function sheetFor(pen) {
+    let s = sheets.get(pen.no);
+    if (!s) {
+      const check = document.createElement('button');
+      check.type = 'button';
+      check.className = 'check';
+      check.textContent = '✓';
+      check.hidden = true;
+      check.style.setProperty('--pen', pen.color);
+      check.style.setProperty('--ink', pen.ink);
+      check.setAttribute('aria-label', `${pen.no}번 다 그렸어요`);
+      $('checks').append(check);
+      s = { pen, strokes: [], idleTimer: 0, check };
+      check.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        if (isPalm(kindOf(e))) return; // 손바닥이 ✓에 닿은 것은 무시
+        if (sheets.get(pen.no) === s && !isDrawing(s)) convertSheet(s);
+      });
+      sheets.set(pen.no, s);
+    }
+    return s;
+  }
+
+  function resizePad() {
     dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(r.width * dpr);
-    canvas.height = Math.round(r.height * dpr);
+    pad.width = Math.round(pad.clientWidth * dpr);
+    pad.height = Math.round(pad.clientHeight * dpr);
     redraw();
+    for (const s of sheets.values()) if (!s.check.hidden) placeCheck(s);
   }
-  window.addEventListener('resize', () => {
-    if (!$('screen-draw').hidden) resizeCanvas();
-  });
 
-  function setStyle(s) {
-    ctx.globalCompositeOperation = s.eraser ? 'destination-out' : 'source-over';
-    ctx.strokeStyle = ctx.fillStyle = s.color;
+  function paintStroke(g, st) {
+    g.strokeStyle = g.fillStyle = st.color;
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    const p0 = st.points[0];
+    g.beginPath();
+    g.arc(p0.x, p0.y, p0.w / 2, 0, Math.PI * 2);
+    g.fill();
+    for (let i = 1; i < st.points.length; i++) {
+      const a = st.points[i - 1];
+      const b = st.points[i];
+      g.lineWidth = b.w;
+      g.beginPath();
+      g.moveTo(a.x, a.y);
+      g.lineTo(b.x, b.y);
+      g.stroke();
+    }
+  }
+  function drawSegment(st, a, b) {
+    ctx.strokeStyle = st.color;
     ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-  }
-  function drawDot(s, p) {
-    setStyle(s);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.w / 2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  function drawSegment(s, a, b) {
-    setStyle(s);
     ctx.lineWidth = b.w;
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
@@ -489,16 +409,27 @@
   }
   function redraw() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height); // 배경은 투명으로 둔다
+    ctx.clearRect(0, 0, pad.width, pad.height); // 배경은 투명
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    for (const s of strokes) {
-      drawDot(s, s.points[0]);
-      for (let i = 1; i < s.points.length; i++) drawSegment(s, s.points[i - 1], s.points[i]);
-    }
+    for (const s of sheets.values()) for (const st of s.strokes) paintStroke(ctx, st);
   }
 
-  // ---- 펜·손가락 입력 ----
-  const active = new Map(); // pointerId → { kind, stroke, rect }
+  // 그림 하나가 있는 범위 (화면 좌표, px)
+  function sheetBox(s) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const st of s.strokes) {
+      for (const p of st.points) {
+        minX = Math.min(minX, p.x - p.w / 2);
+        minY = Math.min(minY, p.y - p.w / 2);
+        maxX = Math.max(maxX, p.x + p.w / 2);
+        maxY = Math.max(maxY, p.y + p.w / 2);
+      }
+    }
+    return { minX, minY, maxX, maxY };
+  }
+
+  // ---- 펜·손가락 입력 (펜으로 그리는 중 손바닥 무시) ----
+  const active = new Map(); // pointerId → { kind, stroke, rect, sheet }
   let pensDown = 0;
   let lastPenUp = 0;
 
@@ -510,49 +441,55 @@
     return (isPreview && e.pointerType === 'mouse') ? 0.5 : e.pressure;
   }
   function widthOf(kind, e) {
-    if (tool.eraser) return tool.size * 2.5;
-    if (kind === 'pen') return tool.size * (0.4 + pressureOf(e) * 1.2); // 누르는 힘에 따라 굵기
-    return tool.size;
+    if (kind === 'pen') return LINE_PX * (0.4 + pressureOf(e) * 1.2); // 누르는 힘에 따라 굵기
+    return LINE_PX;
   }
   function isPalm(kind) {
     if (kind !== 'touch') return false;
     return pensDown > 0 || performance.now() - lastPenUp < PALM_GRACE_MS;
   }
+  function isDrawing(s) {
+    for (const a of active.values()) if (a.sheet === s) return true;
+    return false;
+  }
 
-  canvas.addEventListener('pointerdown', (e) => {
+  pad.addEventListener('pointerdown', (e) => {
     const kind = kindOf(e);
     if (isPalm(kind)) return;
+    e.preventDefault();
     if (kind === 'pen') {
       pensDown++;
       // 펜보다 먼저 닿아 그려진 손가락(손바닥) 선은 지운다
       let removed = false;
       for (const [id, a] of active) {
         if (a.kind === 'touch') {
-          strokes = strokes.filter((s) => s !== a.stroke);
+          a.sheet.strokes = a.sheet.strokes.filter((st) => st !== a.stroke);
           active.delete(id);
           removed = true;
         }
       }
       if (removed) redraw();
     }
-    canvas.setPointerCapture(e.pointerId);
-    const rect = canvas.getBoundingClientRect();
+    const sheet = sheetFor(currentPen);
+    stopWaiting(sheet); // 그 펜으로 다시 그리기 시작하면 ✓와 10초 기다리기를 멈춘다
+    pad.setPointerCapture(e.pointerId);
+    const rect = pad.getBoundingClientRect();
     const stroke = {
-      color: tool.color,
-      eraser: tool.eraser,
+      color: sheet.pen.color,
       points: [{ x: e.clientX - rect.left, y: e.clientY - rect.top, w: widthOf(kind, e) }],
     };
-    strokes.push(stroke);
-    active.set(e.pointerId, { kind, stroke, rect });
-    drawDot(stroke, stroke.points[0]);
+    sheet.strokes.push(stroke);
+    active.set(e.pointerId, { kind, stroke, rect, sheet });
+    ctx.fillStyle = stroke.color;
+    ctx.beginPath();
+    ctx.arc(stroke.points[0].x, stroke.points[0].y, stroke.points[0].w / 2, 0, Math.PI * 2);
+    ctx.fill();
   });
 
-  canvas.addEventListener('pointermove', (e) => {
+  pad.addEventListener('pointermove', (e) => {
     const a = active.get(e.pointerId);
     if (!a) return;
-    const events = (e.getCoalescedEvents && e.getCoalescedEvents().length)
-      ? e.getCoalescedEvents()
-      : [e];
+    const events = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
     const pts = a.stroke.points;
     for (const p of events) {
       const pt = { x: p.clientX - a.rect.left, y: p.clientY - a.rect.top, w: widthOf(a.kind, p) };
@@ -569,53 +506,63 @@
       lastPenUp = performance.now();
     }
     active.delete(e.pointerId);
+    if (!isDrawing(a.sheet)) startWaiting(a.sheet);
   }
-  canvas.addEventListener('pointerup', endStroke);
-  canvas.addEventListener('pointercancel', endStroke);
+  pad.addEventListener('pointerup', endStroke);
+  pad.addEventListener('pointercancel', endStroke);
 
-  // ---- 3. 완성: 캐릭터로 바꾸고, 그림을 인식해서 움직이기 ----
-  const MOTION_MS = 200;   // 장면 하나를 보여주는 시간 (실험실 기본값으로 고정)
-  const MOTION_MAX = 900;  // 장면을 만들 최대 크기(픽셀)
-  const RECOGNIZE_WAIT_MS = 5000; // 인식이 이보다 오래 걸리면(모델 준비 중 등) 기다리지 않고 기타로 간다
+  // ---- 그림마다 ✓ 버튼 + 10초 기다리기 ----
+  function placeCheck(s) {
+    const b = sheetBox(s);
+    const m = 12;
+    const x = Math.min(Math.max(b.maxX + 8, m), pad.clientWidth - CHECK_SIZE - m);
+    const y = Math.min(Math.max(b.maxY + 8, m), pad.clientHeight - CHECK_SIZE - TRAY_SPACE);
+    s.check.style.left = Math.round(x) + 'px';
+    s.check.style.top = Math.round(y) + 'px';
+  }
+  function startWaiting(s) {
+    clearTimeout(s.idleTimer);
+    if (!s.strokes.length) return;
+    placeCheck(s);
+    s.check.hidden = false;
+    s.idleTimer = setTimeout(() => convertSheet(s), IDLE_MS);
+  }
+  function stopWaiting(s) {
+    clearTimeout(s.idleTimer);
+    s.check.hidden = true;
+  }
 
-  // 아이가 그리는 동안 모델을 미리 불러 둔다 (ml5·recognize.js는 defer라서 이때 준비돼 있다).
-  // 인터넷이 없거나 실패해도 앱은 멈추지 않고, 완성할 때 기타 움직임으로 간다.
-  document.addEventListener('DOMContentLoaded', () => {
-    if (typeof Recognizer !== 'undefined') Recognizer.load().catch(() => {});
-  });
+  // ===== 그림 → 캐릭터 =====
+  document.addEventListener('DOMContentLoaded', () => { if (!isStaff) preloadRecognizer(); });
 
-  // 인식 결과 { group, score, top, ms } 또는 null(인식 못 함 → 기타)
+  // 미리 불러오기가 이미 실패했으면 5초를 기다리지 않고 바로 기타로 간다 (3초 목표 지키기)
+  let recognizerFailed = '';
+  function preloadRecognizer() {
+    if (typeof Recognizer === 'undefined') { recognizerFailed = 'no-library'; return; }
+    Recognizer.load().then(
+      () => { recognizerFailed = ''; },
+      (err) => { recognizerFailed = (err && err.code) || 'model'; }
+    );
+  }
+
   async function recognizeOrNull(drawing) {
     if (typeof Recognizer === 'undefined') return null;
+    if (recognizerFailed && !Recognizer.isReady()) {
+      preloadRecognizer(); // 다음 그림 때는 될 수 있게 뒤에서 다시 시도만 한다
+      return null;
+    }
     let timer = 0;
-    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), RECOGNIZE_WAIT_MS); });
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => { recognizerFailed = recognizerFailed || 'wait'; resolve(null); }, RECOGNIZE_WAIT_MS);
+    });
     try {
       return await Promise.race([Recognizer.recognize(drawing), timeout]);
-    } catch {
+    } catch (err) {
+      recognizerFailed = (err && err.code) || 'model';
       return null;
     } finally {
       clearTimeout(timer);
     }
-  }
-  const anim = $('anim');
-  let motionTimer = 0;
-
-  function stopMotion() {
-    clearInterval(motionTimer);
-    anim.width = anim.height = 0;
-  }
-
-  function playMotion(frames) {
-    let step = 0;
-    const draw = () => {
-      const f = frames[Motion.ORDER[step % Motion.ORDER.length]]; // 1→2→3→2 왕복
-      anim.width = f.width;
-      anim.height = f.height;
-      anim.getContext('2d').drawImage(f, 0, 0);
-      step++;
-    };
-    draw();
-    motionTimer = setInterval(draw, MOTION_MS);
   }
 
   function blobToCanvas(blob) {
@@ -635,87 +582,509 @@
     });
   }
 
-  async function finish() {
+  function toPngDataUrl(src, maxSide) {
+    const k = Math.min(1, maxSide / Math.max(src.width, src.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(src.width * k));
+    c.height = Math.max(1, Math.round(src.height * k));
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/png');
+    c.width = c.height = 0; // 메모리 돌려주기
+    return url;
+  }
+
+  let lastInfo = '';
+
+  async function convertSheet(s) {
+    if (sheets.get(s.pen.no) !== s || !s.strokes.length || isDrawing(s)) return;
+    stopWaiting(s);
+    const start = performance.now();
+    const pen = s.pen;
+    const box = sheetBox(s);
+
+    // 이 펜의 그림만 따로 떼어 낸다 (다른 펜 그림은 그대로 남는다).
+    // 떼어 낸 그림(ghost)은 캐릭터가 나타날 때까지 그 자리에 보인다.
     const copy = document.createElement('canvas');
-    copy.width = canvas.width;
-    copy.height = canvas.height;
-    copy.getContext('2d').drawImage(canvas, 0, 0); // 투명 배경 그대로 복사
-    finished = { bell: Number(bellInput), canvas: copy, motionKind: null, character: null, recognition: null };
+    copy.width = pad.width;
+    copy.height = pad.height;
+    const cg = copy.getContext('2d');
+    cg.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const st of s.strokes) paintStroke(cg, st);
+    cg.setTransform(1, 0, 0, 1, 0, 0);
+    $('ghosts').append(copy);
+    s.check.remove();
+    sheets.delete(pen.no); // 그 펜으로 다시 그리면 새 그림이 된다
+    redraw();
 
-    stopMotion();
-    $('converting').hidden = false;
-    $('charInfo').hidden = true;
-    show('done');
-    // '바꾸는 중'이 먼저 화면에 보이게 잠깐 기다린다 (화면이 가려져 있어도 0.1초 뒤에는 넘어간다)
-    await new Promise((r) => {
-      requestAnimationFrame(() => setTimeout(r));
-      setTimeout(r, 100);
+    try {
+      // 캐릭터 변환(convert/character.js)과 그림 인식(convert/recognize.js)을 함께 한다
+      const [character, recognition] = await Promise.all([makeCharacter(copy), recognizeOrNull(copy)]);
+      const kind = recognition ? recognition.group : '기타'; // 동물 / 식물 / 기타
+      const charCanvas = await blobToCanvas(character.image);
+      const frames = Motion.makeFrames(charCanvas, kind, FRAME_MAX); // convert/motion.js
+
+      // 같은 펜 번호의 예전 캐릭터는 새 그림으로 바꾸고, 30분 시간은 이어서 간다 (펜 하나 = 아이 한 명)
+      let bornAt = vnow();
+      for (const old of [...chars.values()]) {
+        if (old.bell === pen.no) {
+          bornAt = Math.min(bornAt, old.bornAt);
+          removeChar(old.id);
+        }
+      }
+
+      const c = createChar({
+        id: newId(),
+        bell: pen.no,
+        frames,
+        bornAt,
+        center: { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }, // 그린 자리에서 시작
+        local: true,
+      });
+      c.kind = kind;
+      c.image = toPngDataUrl(charCanvas, SEND_MAX);
+      c.sentAt = Date.now();
+      charCanvas.width = charCanvas.height = 0;
+
+      // 개발용 정보 (아이에게 보여주는 문구는 넣지 않는다)
+      const seen = recognition
+        ? `${recognition.top.slice(0, 3).map((t) => t.label).join(', ')} (${(recognition.score * 100).toFixed(0)}%)`
+        : `못 함${recognizerFailed ? ` (${recognizerFailed})` : ''}`;
+      lastInfo = `${pen.no}번: 움직임 ${kind} · 인식 ${seen} · 그림→캐릭터 ${((performance.now() - start) / 1000).toFixed(2)}초`;
+      renderStatus();
+
+      sendChar(c);
+    } catch (err) {
+      console.warn('캐릭터로 바꾸지 못함:', err);
+      toast('캐릭터로 바꾸지 못했어요. 다시 그려 주세요');
+    } finally {
+      copy.style.opacity = '0';
+      setTimeout(() => { copy.remove(); copy.width = copy.height = 0; }, 450);
+    }
+  }
+
+  function newId() {
+    const a = new Uint8Array(8);
+    crypto.getRandomValues(a);
+    return [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  // ===== 캐릭터 층 =====
+  const stage = $('stage');
+  const chars = new Map(); // id → 캐릭터
+
+  // 색 칠하기: 공용 캔버스 하나에 칠해서 그린다 (캐릭터마다 색 캔버스를 따로 만들지 않아 메모리를 아낀다)
+  const scratch = document.createElement('canvas');
+  const sg = scratch.getContext('2d');
+  function tinted(frame, color) {
+    if (!color) return frame;
+    if (scratch.width !== frame.width || scratch.height !== frame.height) {
+      scratch.width = frame.width;
+      scratch.height = frame.height;
+    }
+    sg.globalCompositeOperation = 'source-over';
+    sg.clearRect(0, 0, scratch.width, scratch.height);
+    sg.drawImage(frame, 0, 0);
+    sg.globalCompositeOperation = 'source-in'; // 그림이 있는 곳에만 칠해진다
+    sg.fillStyle = color;
+    sg.fillRect(0, 0, scratch.width, scratch.height);
+    sg.globalCompositeOperation = 'source-over';
+    return scratch;
+  }
+
+  // 장면 1→2→3→2 왕복 (동물·식물·기타 제자리 움직임) + 색이 바뀌는 중이면 이전 색 위에 새 색을 점점 진하게
+  function drawChar(c, now) {
+    const i = Motion.ORDER[Math.floor(Math.max(0, now - c.start) / MOTION_MS) % Motion.ORDER.length];
+    const fading = c.fadeStart > 0 && now - c.fadeStart < COLOR_FADE_MS;
+    if (i === c.lastDrawn && !fading && !c.dirty) return;
+    const f = c.frames[i];
+    c.g.clearRect(0, 0, c.canvas.width, c.canvas.height);
+    if (fading) {
+      c.g.drawImage(tinted(f, c.prevColor), 0, 0);
+      c.g.globalAlpha = Math.min(1, (now - c.fadeStart) / COLOR_FADE_MS);
+    }
+    c.g.drawImage(tinted(f, c.color), 0, 0);
+    c.g.globalAlpha = 1;
+    c.lastDrawn = i;
+    c.dirty = fading;
+  }
+  function tick(now) {
+    for (const c of chars.values()) drawChar(c, now);
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  // ---- 자리: 0~10분은 자유롭게, 10~20분은 줄 근처, 20~30분은 위쪽 줄에 번호 순서로 ----
+  function sizeNow() {
+    return Math.round(stage.clientHeight * charSize(chars.size));
+  }
+  function lineMembers() {
+    return [...chars.values()].filter((c) => c.stage === 2 && !c.gone).sort((a, b) => a.bell - b.bell);
+  }
+  function rectOf(c) {
+    const W = stage.clientWidth;
+    const H = stage.clientHeight;
+    const gap = Math.round(H * EDGE_GAP);
+    let size = sizeNow();
+    if (c.stage === 2) {
+      const n = Math.max(1, c.lineCount || 1);
+      size = Math.min(size, Math.floor((W - gap * 2) / n)); // 줄에 다 들어가게
+      const x = gap + (W - gap * 2) * ((c.lineIndex || 0) + 0.5) / n - size / 2;
+      return { x, y: gap, size };
+    }
+    const x = gap + Math.max(0, W - size - gap * 2) * c.spot.fx;
+    const y = gap + Math.max(0, H - size - gap * 2) * c.spot.fy;
+    return { x, y, size };
+  }
+  function place(c, how) {
+    const r = rectOf(c);
+    c.el.style.transition =
+      how === 'walk' ? `transform ${WALK_MS}ms ease-in-out, width ${WALK_MS}ms ease, height ${WALK_MS}ms ease`
+      : how === 'resize' ? `transform ${RESIZE_MS}ms ease, width ${RESIZE_MS}ms ease, height ${RESIZE_MS}ms ease`
+      : 'none';
+    c.el.style.width = c.el.style.height = r.size + 'px';
+    c.el.style.transform = `translate(${Math.round(r.x)}px, ${Math.round(r.y)}px)`;
+    c.el.style.setProperty('--bell-size', Math.max(14, Math.round(r.size * 0.1)) + 'px');
+  }
+  // 화면 좌표(가운데 점) → 0~1 자리
+  function spotAt(cx, cy) {
+    const W = stage.clientWidth;
+    const H = stage.clientHeight;
+    const size = sizeNow();
+    const gap = Math.round(H * EDGE_GAP);
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    return {
+      fx: clamp((cx - size / 2 - gap) / Math.max(1, W - size - gap * 2)),
+      fy: clamp((cy - size / 2 - gap) / Math.max(1, H - size - gap * 2)),
+    };
+  }
+  // 0~10분: 화면 어디든, 지금 자리에서 충분히 떨어진 곳
+  function freeSpot(c) {
+    let next = c.spot;
+    for (let i = 0; i < 20; i++) {
+      next = { fx: Math.random(), fy: Math.random() };
+      if (Math.hypot(next.fx - c.spot.fx, next.fy - c.spot.fy) >= MIN_STEP) break;
+    }
+    return next;
+  }
+  // 10~20분: 위쪽(줄 근처)에서, 앞으로 설 줄 자리 근처로 조금씩
+  function nearLineSpot(c) {
+    const waiting = [...chars.values()].filter((o) => o.stage >= 1 && !o.gone).sort((a, b) => a.bell - b.bell);
+    const k = Math.max(0, waiting.indexOf(c));
+    const target = (k + 0.5) / Math.max(1, waiting.length);
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    return {
+      fx: clamp(target + (Math.random() * 2 - 1) * NEAR_LINE_FX),
+      fy: clamp(0.05 + Math.random() * (NEAR_LINE_FY - 0.05)),
+    };
+  }
+  function wander(c) {
+    if (c.stage === 2 || c.gone) return; // 줄에 서 있으면 제자리 움직임만
+    c.spot = c.stage === 1 ? nearLineSpot(c) : freeSpot(c);
+    place(c, 'walk');
+  }
+  // 줄 다시 세우기: 번호 순서대로 왼쪽부터
+  function layoutLine(how) {
+    const members = lineMembers();
+    members.forEach((c, k) => {
+      const moved = c.lineIndex !== k || c.lineCount !== members.length;
+      c.lineIndex = k;
+      c.lineCount = members.length;
+      if (moved || how === 'resize') place(c, how);
     });
-
-    // 캐릭터 변환(convert/character.js)과 그림 인식(convert/recognize.js)을 함께 한다
-    const [character, recognition] = await Promise.all([makeCharacter(copy), recognizeOrNull(copy)]);
-    const motionKind = recognition ? recognition.group : '기타'; // 동물 / 식물 / 기타
-    finished.character = character;
-    finished.recognition = recognition;
-    finished.motionKind = motionKind;
-
-    // 캐릭터 1장으로 인식된 종류의 장면 3장을 만들어 움직인다 (convert/motion.js)
-    const frames = Motion.makeFrames(await blobToCanvas(character.image), motionKind, MOTION_MAX);
-    $('converting').hidden = true;
-    playMotion(frames);
-
-    $('colorsOut').replaceChildren(...character.colors.map((c) => {
-      const s = document.createElement('span');
-      s.className = 'swatch';
-      s.style.background = c;
-      return s;
-    }));
-    // 개발용 정보 (아이에게 보여주는 문구는 넣지 않는다)
-    const seen = recognition
-      ? `${recognition.top.slice(0, 3).map((t) => t.label).join(', ')} (${(recognition.score * 100).toFixed(0)}%) ${(recognition.ms / 1000).toFixed(2)}초`
-      : '인식 못 함';
-    $('charMeta').textContent =
-      `움직임: ${motionKind} · 인식: ${seen} · 변환 ${(character.ms / 1000).toFixed(2)}초`;
-    $('charInfo').hidden = !isPreview;
   }
-
-  // ---- 처음으로: 완성 화면 아무 곳이나 2초 길게 누르기 (직원용. 아이가 톡톡 쳐서는 넘어가지 않는다) ----
-  const HOLD_MS = 2000;
-  let holdTimer = 0;
-
-  function goHome() {
-    // 그림은 밖으로 보내지 않고, 처음으로 가면 지운다
-    stopMotion();
-    finished = null;
-    strokes = [];
-    bellInput = '';
-    renderBell();
-    show('bell');
+  function relayoutAll(except) {
+    for (const c of chars.values()) if (c !== except && c.stage !== 2 && !c.gone) place(c, 'resize');
+    layoutLine('resize');
+    renderStatus();
   }
-
-  $('screen-done').addEventListener('pointerdown', () => {
-    if (!finished || !finished.character) return; // 바꾸는 중에는 무시
-    clearTimeout(holdTimer);
-    holdTimer = setTimeout(goHome, HOLD_MS);
+  window.addEventListener('resize', () => {
+    resizePad();
+    for (const c of chars.values()) if (!c.gone) place(c, 'none');
   });
-  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
-    $('screen-done').addEventListener(type, () => clearTimeout(holdTimer));
+
+  // ---- 10분 단계 확인 (0.5초마다): 색 바꾸기, 줄 서기, 깜빡임, 30분이 되면 걸어 나가기 ----
+  const stageOf = (age) => (age < STAGE_MS ? 0 : age < STAGE_MS * 2 ? 1 : 2);
+  function updateStages() {
+    const v = vnow();
+    let lineChanged = false;
+    for (const c of [...chars.values()]) {
+      if (c.gone) continue;
+      const age = v - c.bornAt;
+      if (age >= LIFE_MS) { walkOut(c); continue; } // 30분: 입장 처리 때처럼 오른쪽 밖으로 걸어 나간다 (11/5 결정)
+      const st = stageOf(age);
+      if (st !== c.stage) {
+        const before = c.stage;
+        c.stage = st;
+        c.el.dataset.stage = st;
+        c.prevColor = c.color;               // 처음에는 원래 색(펜 색)에서 파랑으로
+        c.color = STAGE_COLORS[st];
+        c.fadeStart = performance.now();
+        if (st === 2 || before === 2) lineChanged = true;
+        else if (before >= 0) wander(c);     // 노랑이 되면 바로 줄 근처로 걸어간다
+      }
+      const leftReal = (LIFE_MS - age) / clock.speed;
+      c.el.classList.toggle('blink', leftReal <= BLINK_MS);
+    }
+    if (lineChanged) layoutLine('walk');
+  }
+  setInterval(updateStages, 500);
+
+  // 입장 처리·30분 끝: 지금 자리에서 화면 오른쪽(문 쪽) 밖으로 천천히 걸어 나가며 흐려진다.
+  // 깜빡이던 중이면 깜빡임을 멈춘다. 서버도 같은 때 지운다.
+  // 제자리 움직임(기울기 등)과 번호 배지는 나가는 동안에도 보인다. 줄에 있던 자리는 남은 친구들이 당겨 채운다.
+  function walkOut(c) {
+    if (c.gone) return;
+    c.gone = true;
+    for (const t of c.timers) { clearTimeout(t); clearInterval(t); } // 더 이상 왔다갔다 하지 않는다
+    c.timers = [];
+    c.el.classList.remove('blink');
+    const r = c.el.getBoundingClientRect();
+    const s = stage.getBoundingClientRect();
+    const x = r.left - s.left;
+    const y = r.top - s.top;
+    c.el.style.transition = 'none';                            // 걸어가던 중이면 지금 자리에서 멈추고
+    c.el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    void c.el.offsetWidth;                                     // (브라우저가 지금 자리를 먼저 그리게 함)
+    c.el.style.transition = `transform ${EXIT_MS}ms ease-in`;  // 천천히 출발해서 점점 빠르게 나간다
+    c.el.style.transform = `translate(${Math.round(stage.clientWidth + 40)}px, ${Math.round(y)}px)`;
+    c.el.classList.add('leaving');
+    setTimeout(() => removeChar(c.id), EXIT_MS + 100);
+    layoutLine('walk');
   }
 
-  // ---- 확인 창, 알림 ----
+  // 캐릭터마다 시작 시각을 다르게 해서 다 같이 한꺼번에 움직이지 않게 한다
+  function startTimers(c) {
+    c.timers.push(setTimeout(() => { wander(c); c.timers.push(setInterval(() => wander(c), WANDER_EVERY_MS)); },
+      WANDER_EVERY_MS * (0.4 + Math.random() * 0.6)));
+  }
+
+  // opts: { id, bell, frames, bornAt, center | spot, local }
+  function createChar(opts) {
+    const el = document.createElement('div');
+    el.className = 'char new';
+    const inner = document.createElement('div');
+    inner.className = 'inner';
+    const canvas = document.createElement('canvas');
+    canvas.width = opts.frames[0].width;
+    canvas.height = opts.frames[0].height;
+    const bell = document.createElement('div');
+    bell.className = 'bell';
+    inner.append(canvas, bell);
+    el.append(inner);
+    stage.append(el);
+
+    const c = {
+      id: opts.id,
+      el,
+      canvas,
+      bellEl: bell,
+      g: canvas.getContext('2d'),
+      frames: opts.frames,
+      bornAt: opts.bornAt,
+      stage: -1,          // 아직 단계 전 (곧 updateStages가 정한다)
+      color: null,        // null = 원래 색
+      prevColor: null,
+      fadeStart: 0,
+      spot: { fx: 0.5, fy: 0.5 },
+      lineIndex: 0,
+      lineCount: 1,
+      start: performance.now(),
+      lastDrawn: -1,
+      dirty: false,
+      gone: false,
+      timers: [],
+      localOnly: !!opts.local, // 서버가 받았다고 답하기 전까지는 이 화면에만 있는 캐릭터
+      unsent: false,
+      sending: false,
+    };
+    chars.set(c.id, c);
+    c.spot = opts.center ? spotAt(opts.center.x, opts.center.y)
+      : opts.spot || { fx: Math.random(), fy: Math.random() };
+    setBell(c, opts.bell);
+    place(c, 'none');
+    relayoutAll(c);
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('new')));
+    if (isStaff) setupHold(c);
+    startTimers(c);
+    updateStages();
+    return c;
+  }
+
+  // 번호 배지: 펜 번호와 펜 색
+  function setBell(c, bell) {
+    c.bell = bell;
+    c.bellEl.textContent = bell ? `${bell}번` : '';
+    const pen = penOf(bell);
+    c.bellEl.style.setProperty('--pen', pen ? pen.color : '#2e7d32');
+    c.bellEl.style.setProperty('--ink', pen ? pen.ink : '#fff');
+  }
+
+  function removeChar(id) {
+    const c = chars.get(id);
+    if (!c) return;
+    chars.delete(id);
+    for (const t of c.timers) { clearTimeout(t); clearInterval(t); }
+    for (const f of c.frames) f.width = f.height = 0; // 메모리 돌려주기
+    c.canvas.width = c.canvas.height = 0;
+    c.el.remove();
+    relayoutAll();
+  }
+
+  // 서버에서 받은 캐릭터 (직원 화면, 또는 칠판이 여러 대일 때)
+  const loading = new Set();
+  function addRemoteChar(item) {
+    if (loading.has(item.id)) return;
+    loading.add(item.id);
+    const img = new Image();
+    img.onload = () => {
+      loading.delete(item.id);
+      if (chars.has(item.id) || !knownIds.has(item.id)) return; // 그사이 입장 처리됨
+      const src = document.createElement('canvas');
+      src.width = img.naturalWidth;
+      src.height = img.naturalHeight;
+      src.getContext('2d').drawImage(img, 0, 0);
+      const kind = Motion.KINDS.includes(item.kind) ? item.kind : '기타';
+      const frames = Motion.makeFrames(src, kind, FRAME_MAX);
+      src.width = src.height = 0;
+      createChar({ id: item.id, bell: item.bell, frames, bornAt: Number(item.bornAt) || vnow() });
+    };
+    img.onerror = () => loading.delete(item.id);
+    img.src = item.image;
+  }
+
+  // ===== 직원 화면: 캐릭터를 2초 길게 누르면 입장 처리 =====
+  function setupHold(c) {
+    let timer = 0;
+    const cancel = () => { clearTimeout(timer); c.el.classList.remove('holding'); };
+    c.el.addEventListener('pointerdown', (e) => {
+      if (!$('dialog').hidden || c.gone) return; // 이미 나가는 중이면 무시
+      c.el.setPointerCapture(e.pointerId); // 캐릭터가 걸어가도 누르고 있는 것으로 본다
+      c.el.classList.add('holding');
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        c.el.classList.remove('holding');
+        if (await ask(`${c.bell}번 친구, 입장 처리할까요?`, '입장', '취소')) enter(c.id);
+      }, HOLD_MS);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) c.el.addEventListener(type, cancel);
+  }
+  async function enter(id) {
+    try {
+      const res = await fetch('/api/drawings/' + encodeURIComponent(id), { method: 'DELETE' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const c = chars.get(id);
+      if (c) walkOut(c); // 칠판에서도 다음 확인 때 걸어 나간다
+    } catch (err) {
+      console.warn('입장 처리 실패:', err);
+      setStatus('입장 처리를 못 했어요. PC 서버를 확인해 주세요', true);
+    }
+  }
   function ask(text, yesLabel, noLabel) {
     $('dialogText').textContent = text;
     $('dialogYes').textContent = yesLabel;
     $('dialogNo').textContent = noLabel;
     $('dialog').hidden = false;
     return new Promise((resolve) => {
-      const close = (answer) => {
-        $('dialog').hidden = true;
-        resolve(answer);
-      };
+      const close = (answer) => { $('dialog').hidden = true; resolve(answer); };
       $('dialogYes').onclick = () => close(true);
       $('dialogNo').onclick = () => close(false);
     });
+  }
+
+  // ===== PC 서버와 주고받기 =====
+  let seq = 0;
+  let boot = '';
+  let knownIds = new Set();
+  let connected = null;
+
+  async function sendChar(c) {
+    if (!SERVER_ON || c.sending) return;
+    c.sending = true;
+    const start = performance.now();
+    try {
+      const res = await fetch('/api/drawings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // bell = 펜 번호. 서버는 같은 번호의 예전 캐릭터를 이 캐릭터로 바꾸고 시간은 이어서 간다
+        body: JSON.stringify({ id: c.id, bell: c.bell, kind: c.kind, image: c.image, sentAt: c.sentAt }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json().catch(() => ({}));
+      if (typeof data.bornAt === 'number') c.bornAt = data.bornAt; // 서버 시계 기준으로 맞춘다
+      c.unsent = false;
+      c.localOnly = false;
+      knownIds.add(c.id);
+      lastInfo += ` · 보냄 ${((performance.now() - start) / 1000).toFixed(2)}초`;
+      renderStatus();
+    } catch (err) {
+      console.warn('PC 서버로 보내기 실패:', err);
+      c.unsent = true; // 서버가 다시 연결되면 또 보낸다
+      setStatus('PC 서버에 보내지 못했어요. 서버 창이 켜져 있는지 확인해 주세요', true);
+    } finally {
+      c.sending = false;
+    }
+  }
+
+  async function poll() {
+    try {
+      const res = await fetch('/api/state?since=' + seq, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const st = await res.json();
+      if (typeof st.vnow === 'number') clock = { v: st.vnow, at: Date.now(), speed: Number(st.speed) || 1 };
+      if (boot && st.boot !== boot) {
+        // 서버를 다시 켰으면 처음부터 다시 받는다 (보내지 못한 이 화면 캐릭터는 남겨서 다시 보낸다)
+        for (const c of [...chars.values()]) {
+          if (c.localOnly) c.unsent = true;
+          else removeChar(c.id);
+        }
+        seq = 0;
+        boot = st.boot;
+        setTimeout(poll, 0);
+        return;
+      }
+      boot = st.boot;
+      knownIds = new Set(st.ids);
+      const gone = st.gone || {};
+      for (const c of [...chars.values()]) {
+        if (c.localOnly || c.gone || knownIds.has(c.id)) continue;
+        if (gone[c.id] === 'enter' || gone[c.id] === 'expire') walkOut(c); // 입장 처리·30분 끝 → 오른쪽으로 걸어 나감
+        else removeChar(c.id);                                              // 같은 펜으로 새로 그림 등 → 바로 바뀜
+      }
+      for (const item of st.items) {
+        if (!knownIds.has(item.id)) continue;
+        const mine = chars.get(item.id);
+        if (mine) {                    // 이 화면에서 만든 캐릭터
+          mine.localOnly = false;
+          if (typeof item.bornAt === 'number') mine.bornAt = item.bornAt;
+        } else {
+          addRemoteChar(item);
+        }
+      }
+      seq = st.seq;
+      connected = true;
+      renderStatus();
+      for (const c of chars.values()) if (c.unsent) sendChar(c); // 못 보낸 것 다시 보내기
+    } catch (err) {
+      connected = false;
+      setStatus('PC 서버에 연결할 수 없어요. 서버 창이 켜져 있는지 확인해 주세요', true);
+    }
+    setTimeout(poll, POLL_MS);
+  }
+
+  // ===== 안내 글 =====
+  function setStatus(text, bad) {
+    $('status').textContent = text;
+    $('status').classList.toggle('bad', !!bad);
+    $('status').hidden = !(bad || showDev || isStaff);
+  }
+  function renderStatus() {
+    if (connected === false) return;
+    const parts = [];
+    if (SERVER_ON) parts.push(connected ? `PC 서버 연결됨 · ${chars.size}명 대기` : 'PC 서버에 연결하는 중…');
+    else parts.push(`혼자 동작 (서버 없이 열림) · ${chars.size}명`);
+    if (clock.speed > 1) parts.push(`빠르게 보기 ${clock.speed}배`);
+    if (showDev && lastInfo) parts.push(lastInfo);
+    setStatus(parts.join(' · '), false);
   }
 
   let toastTimer = 0;
@@ -723,16 +1092,30 @@
     $('toast').textContent = text;
     $('toast').hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2000);
+    toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2500);
   }
 
-  // ---- 확대·스크롤·메뉴 막기 (아이패드 Safari는 viewport 설정만으로는 안 막힘) ----
+  // ===== 확대·스크롤·메뉴 막기 (아이패드 Safari는 viewport 설정만으로는 안 막힘) =====
   for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
     document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
   }
   document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
   document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
   document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // ===== 시작 =====
+  resizePad();
+  renderStatus();
+  if (SERVER_ON) {
+    // 칠판 화면이 시계 속도를 정한다 (?speed=10 이면 10배, 없으면 보통 속도). 직원 화면은 따라만 간다
+    const ready = isStaff ? Promise.resolve()
+      : fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ speed: urlSpeed }),
+        }).catch(() => {});
+    ready.then(poll);
+  }
 </script>
 </body>
 </html>

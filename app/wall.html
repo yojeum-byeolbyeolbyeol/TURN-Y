@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>TURN'Y 직원 화면</title>
+<!-- 11/5: 직원 화면은 칠판 화면(index.html)의 '직원 모드'로 합쳤다. 이 파일은 옛 주소로 들어와도 그쪽으로 보낸다 -->
+<script>
+  location.replace('index.html?staff=1' + (location.search ? '&' + location.search.slice(1) : ''));
+</script>
+</head>
+<body>
+<p>직원 화면으로 이동하는 중이에요. 넘어가지 않으면 <a href="index.html?staff=1">여기</a>를 눌러 주세요.</p>
+</body>
+</html>
