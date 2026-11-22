@@ -273,15 +273,17 @@
   const FRAME_MAX = 480;         // 장면 최대 크기(픽셀). 여러 명이 같이 움직이므로 메모리를 아낀다
   const COLOR_FADE_MS = 600;     // 색이 바뀔 때 스르르 바뀌는 시간
   const EXIT_MS = 3000;          // 입장 처리: 화면 오른쪽(문 쪽) 밖으로 걸어 나가는 시간 (11/5 결정)
+  // 겹치지 않기 (11/23): 돌아다니는 캐릭터(파랑·노랑)끼리만. 줄에 선 캐릭터(빨강)는 계산에서 뺀다
+  const CHAR_GAP = 0.02;         // 캐릭터 사이 여백 (화면 높이 대비)
+  const SPOT_TRIES = 12;         // 다음 자리를 고를 때 먼저 아무 데나 뽑아 보는 후보 수
+  const GRID_STEP = 0.025;       // 후보가 다 겹치면 이 간격의 격자로 촘촘히 빈자리를 찾는다 (0~1 자리 기준)
+  const SPAWN_STEP = 0.05;       // 새 캐릭터가 빈자리를 찾을 때 둘러보는 간격 (0~1 자리 기준)
 
-  // 캐릭터 크기 (화면 높이 대비): 1명 45% → 많아질수록 작게 [11/4 임시값]
-  function charSize(n) {
-    if (n <= 1) return 0.45;
-    if (n === 2) return 0.40;
-    if (n <= 4) return 0.34;
-    if (n <= 6) return 0.28;
-    if (n <= 9) return 0.24;
-    return 0.20;
+  // 캐릭터 크기 (화면 높이 대비): 처음부터 한 크기로 고정 (11/23 결정).
+  // 펜 8자루 = 최대 8명이 노랑 단계(위쪽 35% 띠)에서도 안 겹치고 들어가는 크기
+  const CHAR_SIZE = 0.18;
+  function charSize() {
+    return CHAR_SIZE;
   }
 
   // PC 서버(server.py)로 열었을 때만 직원 화면(/wall)과 주고받는다.
@@ -731,9 +733,106 @@
       const x = gap + (W - gap * 2) * ((c.lineIndex || 0) + 0.5) / n - size / 2;
       return { x, y: gap, size };
     }
-    const x = gap + Math.max(0, W - size - gap * 2) * c.spot.fx;
-    const y = gap + Math.max(0, H - size - gap * 2) * c.spot.fy;
+    return rectAt(c.spot);
+  }
+  // 자리(0~1) → 화면 네모(px). 돌아다니는 캐릭터용
+  function rectAt(spot) {
+    const W = stage.clientWidth;
+    const H = stage.clientHeight;
+    const gap = Math.round(H * EDGE_GAP);
+    const size = sizeNow();
+    const x = gap + Math.max(0, W - size - gap * 2) * spot.fx;
+    const y = gap + Math.max(0, H - size - gap * 2) * spot.fy;
     return { x, y, size };
+  }
+  // 피해야 할 네모: 다른 돌아다니는 캐릭터의 도착 자리 + 아직 걷는 중이면 출발 자리
+  function obstaclesFor(c) {
+    const now = performance.now();
+    const list = [];
+    for (const o of chars.values()) {
+      if (o === c || o.gone || o.stage === 2) continue; // 줄에 선 캐릭터는 빼고
+      list.push(rectAt(o.spot));
+      if (o.fromSpot && now < o.walkEnd) list.push(rectAt(o.fromSpot));
+    }
+    return list;
+  }
+  // 그 자리에 서면 겹치는 넓이의 합 (0이면 안 겹침). 여백 CHAR_GAP까지 겹침으로 친다
+  function overlapScore(c, spot, obstacles) {
+    const r = rectAt(spot);
+    const pad = stage.clientHeight * CHAR_GAP;
+    let sum = 0;
+    for (const q of obstacles || obstaclesFor(c)) {
+      const ox = Math.min(r.x + r.size, q.x + q.size + pad) - Math.max(r.x, q.x - pad);
+      const oy = Math.min(r.y + r.size, q.y + q.size + pad) - Math.max(r.y, q.y - pad);
+      if (ox > 0 && oy > 0) sum += ox * oy;
+    }
+    return sum;
+  }
+  // 후보를 여러 개 뽑아서 안 겹치는 곳, 없으면 가장 덜 겹치는 곳
+  // area = 고를 범위 {x0, x1, y0, y1} (0~1), good(s) = 되도록 이런 곳 (예: 지금 자리에서 충분히 멀리)
+  // 1) 범위 안에서 아무 데나 SPOT_TRIES개 골라 보고  2) 다 겹치면 범위를 GRID_STEP 격자로 촘촘히 찾아본다
+  //    (캐릭터가 많으면 빈자리가 작은 틈이라 아무 데나 골라서는 잘 안 걸린다)
+  function pickSpot(c, area, good) {
+    const obstacles = obstaclesFor(c);
+    const ok = good || (() => true);
+    let best = null;
+    let bestScore = Infinity;
+    const consider = (s) => {
+      const score = overlapScore(c, s, obstacles);
+      if (score < bestScore || (score === bestScore && ok(s) && !ok(best))) { best = s; bestScore = score; }
+      return score;
+    };
+    for (let i = 0; i < SPOT_TRIES; i++) {
+      const s = {
+        fx: area.x0 + Math.random() * (area.x1 - area.x0),
+        fy: area.y0 + Math.random() * (area.y1 - area.y0),
+      };
+      if (consider(s) === 0 && ok(s)) return s;
+    }
+    const free = [];
+    for (let x = area.x0; x <= area.x1 + 1e-9; x += GRID_STEP) {
+      for (let y = area.y0; y <= area.y1 + 1e-9; y += GRID_STEP) {
+        const s = { fx: x, fy: y };
+        if (consider(s) === 0) free.push(s);
+      }
+    }
+    if (free.length) {
+      const pool = free.filter(ok).length ? free.filter(ok) : free;
+      return pool[Math.floor(Math.random() * pool.length)]; // 빈자리 중 아무 데나 (늘 같은 곳으로 가지 않게)
+    }
+    // 빈자리가 없으면: 지금 자리가 범위 안이고 안 겹치면 그대로 머문다
+    // (다른 캐릭터는 내 자리를 피하므로, 한 번 안 겹치게 섰으면 계속 안 겹친다)
+    const e = 1e-6;
+    const inArea = c.spot.fx >= area.x0 - e && c.spot.fx <= area.x1 + e && c.spot.fy >= area.y0 - e && c.spot.fy <= area.y1 + e;
+    if (inArea && overlapScore(c, c.spot, obstacles) === 0) return c.spot;
+    return best;
+  }
+  // 지금 자리에서 가까운 곳부터 바깥쪽으로 둘러보며 빈자리 찾기 (없으면 가장 덜 겹치는 곳)
+  function nearestFreeSpot(c) {
+    const obstacles = obstaclesFor(c);
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    const start = c.spot;
+    let best = start;
+    let bestScore = overlapScore(c, start, obstacles);
+    if (bestScore === 0) return start;
+    for (let d = SPAWN_STEP; d <= 1.5; d += SPAWN_STEP) {
+      const n = Math.max(8, Math.round((2 * Math.PI * d) / SPAWN_STEP));
+      for (let k = 0; k < n; k++) {
+        const a = (2 * Math.PI * k) / n;
+        const s = { fx: clamp(start.fx + d * Math.cos(a)), fy: clamp(start.fy + d * Math.sin(a)) };
+        const score = overlapScore(c, s, obstacles);
+        if (score === 0) return s;
+        if (score < bestScore) { best = s; bestScore = score; }
+      }
+    }
+    return best;
+  }
+  // 걸어가기 시작: 출발 자리를 기억해 둔다 (걷는 동안 다른 캐릭터가 거기를 피하도록)
+  function walkTo(c, spot) {
+    c.fromSpot = c.spot;
+    c.walkEnd = performance.now() + WALK_MS;
+    c.spot = spot;
+    place(c, 'walk');
   }
   function place(c, how) {
     const r = rectOf(c);
@@ -758,13 +857,10 @@
     };
   }
   // 0~10분: 화면 어디든, 지금 자리에서 충분히 떨어진 곳
+  //         후보 여러 개 중 다른 캐릭터와 안 겹치는 곳 (11/23)
   function freeSpot(c) {
-    let next = c.spot;
-    for (let i = 0; i < 20; i++) {
-      next = { fx: Math.random(), fy: Math.random() };
-      if (Math.hypot(next.fx - c.spot.fx, next.fy - c.spot.fy) >= MIN_STEP) break;
-    }
-    return next;
+    return pickSpot(c, { x0: 0, x1: 1, y0: 0, y1: 1 },
+      (s) => Math.hypot(s.fx - c.spot.fx, s.fy - c.spot.fy) >= MIN_STEP);
   }
   // 10~20분: 위쪽(줄 근처)에서, 앞으로 설 줄 자리 근처로 조금씩
   function nearLineSpot(c) {
@@ -772,15 +868,14 @@
     const k = Math.max(0, waiting.indexOf(c));
     const target = (k + 0.5) / Math.max(1, waiting.length);
     const clamp = (v) => Math.min(1, Math.max(0, v));
-    return {
-      fx: clamp(target + (Math.random() * 2 - 1) * NEAR_LINE_FX),
-      fy: clamp(0.05 + Math.random() * (NEAR_LINE_FY - 0.05)),
-    };
+    return pickSpot(c, {  // 여기서도 다른 캐릭터와 안 겹치는 곳 (11/23)
+      x0: clamp(target - NEAR_LINE_FX), x1: clamp(target + NEAR_LINE_FX),
+      y0: 0.05, y1: NEAR_LINE_FY,
+    });
   }
   function wander(c) {
     if (c.stage === 2 || c.gone) return; // 줄에 서 있으면 제자리 움직임만
-    c.spot = c.stage === 1 ? nearLineSpot(c) : freeSpot(c);
-    place(c, 'walk');
+    walkTo(c, c.stage === 1 ? nearLineSpot(c) : freeSpot(c));
   }
   // 줄 다시 세우기: 번호 순서대로 왼쪽부터
   function layoutLine(how) {
@@ -903,6 +998,18 @@
     setBell(c, opts.bell);
     place(c, 'none');
     relayoutAll(c);
+    // 다른 캐릭터와 겹치면: 그린 캐릭터는 가까운 빈자리로 살짝 걸어가고,
+    // 다른 화면에서 온 캐릭터는 처음부터 빈자리에 생긴다 (11/23)
+    const free = nearestFreeSpot(c);
+    if (free !== c.spot) {
+      if (opts.center) {
+        // 갈 자리를 바로 찜해 둔다 (같이 생긴 친구가 같은 자리를 고르지 않게). 걷기는 0.4초 뒤 나타나고 나서
+        c.fromSpot = c.spot;
+        c.walkEnd = performance.now() + 400 + WALK_MS;
+        c.spot = free;
+        c.timers.push(setTimeout(() => { if (!c.gone && c.stage !== 2) place(c, 'walk'); }, 400));
+      } else { c.spot = free; place(c, 'none'); }
+    }
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('new')));
     if (isStaff) setupHold(c);
     startTimers(c);
