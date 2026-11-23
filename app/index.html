@@ -445,6 +445,136 @@
     return { minX, minY, maxX, maxY };
   }
 
+  // ---- 그림 안 색 채우기 (11/23): 선으로 둘러싸인 안쪽을 연한 펜 색으로 ----
+  // 단계 색(파랑·노랑·빨강)은 투명도를 그대로 두고 색만 바꾸므로(tinted), 선은 진하게·안쪽은 연하게 보인다
+  const CLOSE_GAP = 30;    // 선 끝이 다른 선(또는 같은 선 반대쪽)과 이만큼(px) 가까우면 안 보이게 이어서 닫는다
+  const FILL_ALPHA = 0.35; // 채운 안쪽의 불투명도
+
+  // 이을 선 찾기: 선의 시작·끝점마다, CLOSE_GAP 안에서 가장 가까운 다른 선 위의 점.
+  // 같은 선은 선을 따라 CLOSE_GAP×3보다 멀리 떨어진 부분만 본다 (덜 닫힌 동그라미는 잇고, 바로 옆 점은 안 이음)
+  function closingLines(strokes) {
+    const lens = strokes.map((st) => {
+      const L = [0];
+      for (let i = 1; i < st.points.length; i++) {
+        const a = st.points[i - 1];
+        const b = st.points[i];
+        L.push(L[i - 1] + Math.hypot(b.x - a.x, b.y - a.y));
+      }
+      return L;
+    });
+    const lines = [];
+    strokes.forEach((st, k) => {
+      const last = st.points.length - 1;
+      for (const i of last > 0 ? [0, last] : [0]) {
+        const e = st.points[i];
+        let best = null;
+        let bestD = CLOSE_GAP;
+        strokes.forEach((o, ko) => {
+          o.points.forEach((p, j) => {
+            if (ko === k && Math.abs(lens[k][j] - lens[k][i]) < CLOSE_GAP * 3) return;
+            const d = Math.hypot(p.x - e.x, p.y - e.y);
+            if (d <= bestD) { bestD = d; best = p; }
+          });
+        });
+        if (best) lines.push([e, best]);
+      }
+    });
+    return lines;
+  }
+
+  // 선 그림(lines: 화면 크기 캔버스)과 같은 크기로, 안쪽을 채운 그림을 만든다.
+  // 1) 숨은 캔버스에 선 + 이을 선을 그리고  2) 그림 범위 가장자리에서 선에 막힐 때까지 '바깥'을 칠해 나간 뒤
+  // 3) 바깥이 아닌 곳을 펜 색·FILL_ALPHA로 채우고 그 위에 원래 선을 얹는다.
+  // 덜 닫힌 곳은 바깥이 새어 들어오므로 채워지지 않는다. 이을 선은 결과에 안 보인다.
+  function fillInside(s, lines) {
+    const box = sheetBox(s);
+    const x0 = Math.max(0, Math.floor(box.minX * dpr) - 2);
+    const y0 = Math.max(0, Math.floor(box.minY * dpr) - 2);
+    const x1 = Math.min(lines.width, Math.ceil(box.maxX * dpr) + 2);
+    const y1 = Math.min(lines.height, Math.ceil(box.maxY * dpr) + 2);
+    const w = x1 - x0;
+    const h = y1 - y0;
+    const out = document.createElement('canvas');
+    out.width = lines.width;
+    out.height = lines.height;
+    const og = out.getContext('2d');
+    if (w <= 2 || h <= 2) { og.drawImage(lines, 0, 0); return { canvas: out, filled: 0 }; }
+
+    // 1) 벽 = 선 + 이을 선
+    const mask = document.createElement('canvas');
+    mask.width = w;
+    mask.height = h;
+    const mg = mask.getContext('2d', { willReadFrequently: true });
+    mg.setTransform(dpr, 0, 0, dpr, -x0, -y0);
+    for (const st of s.strokes) paintStroke(mg, st);
+    mg.strokeStyle = '#000';
+    mg.lineCap = 'round';
+    let maxW = 0;
+    for (const st of s.strokes) for (const p of st.points) maxW = Math.max(maxW, p.w);
+    for (const [a, b] of closingLines(s.strokes)) {
+      mg.lineWidth = Math.max(a.w, b.w);
+      mg.beginPath();
+      mg.moveTo(a.x, a.y);
+      mg.lineTo(b.x, b.y);
+      mg.stroke();
+    }
+    const md = mg.getImageData(0, 0, w, h).data;
+    mask.width = mask.height = 0;
+    const wall = (i) => md[i * 4 + 3] >= 128;
+
+    // 2) 바깥 칠하기 (state: 0 아직 모름, 1 바깥, 2 채움)
+    const state = new Uint8Array(w * h);
+    const q = new Int32Array(w * h);
+    let qn = 0;
+    const visit = (i) => { if (state[i] === 0 && !wall(i)) { state[i] = 1; q[qn++] = i; } };
+    for (let x = 0; x < w; x++) { visit(x); visit((h - 1) * w + x); }
+    for (let y = 0; y < h; y++) { visit(y * w); visit(y * w + w - 1); }
+    for (let j = 0; j < qn; j++) {
+      const i = q[j];
+      const x = i % w;
+      if (x > 0) visit(i - 1);
+      if (x < w - 1) visit(i + 1);
+      if (i >= w) visit(i - w);
+      if (i < w * (h - 1)) visit(i + w);
+    }
+
+    // 3) 안쪽 = 바깥도 벽도 아닌 곳. 벽 쪽으로 선 굵기 절반만큼 넓혀서 이을 선 자리에 틈이 안 남게 한다
+    //    (아무것도 둘러싸지 않은 이을 선은 근처에 안쪽이 없으니 채워지지 않는다)
+    qn = 0;
+    for (let i = 0; i < w * h; i++) if (state[i] === 0 && !wall(i)) { state[i] = 2; q[qn++] = i; }
+    const filled = qn;
+    if (filled) {
+      const grow = Math.ceil((maxW * dpr) / 2) + 1;
+      let from = 0;
+      for (let step = 0; step < grow; step++) {
+        const to = qn;
+        for (let j = from; j < to; j++) {
+          const i = q[j];
+          const x = i % w;
+          for (const n of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i >= w ? i - w : -1, i < w * (h - 1) ? i + w : -1]) {
+            if (n >= 0 && state[n] === 0) { state[n] = 2; q[qn++] = n; }
+          }
+        }
+        from = to;
+      }
+      const img = og.createImageData(w, h);
+      const r = parseInt(s.pen.color.slice(1, 3), 16);
+      const g = parseInt(s.pen.color.slice(3, 5), 16);
+      const b = parseInt(s.pen.color.slice(5, 7), 16);
+      const a = Math.round(FILL_ALPHA * 255);
+      for (let i = 0; i < w * h; i++) {
+        if (state[i] !== 2) continue;
+        img.data[i * 4] = r;
+        img.data[i * 4 + 1] = g;
+        img.data[i * 4 + 2] = b;
+        img.data[i * 4 + 3] = a;
+      }
+      og.putImageData(img, x0, y0);
+    }
+    og.drawImage(lines, 0, 0); // 원래 선은 그 위에 진하게
+    return { canvas: out, filled };
+  }
+
   // ---- 펜·손가락 입력 (펜으로 그리는 중 손바닥 무시) ----
   const active = new Map(); // pointerId → { kind, stroke, rect, sheet }
   let pensDown = 0;
@@ -634,8 +764,19 @@
     redraw();
 
     try {
-      // 캐릭터 변환(convert/character.js)과 그림 인식(convert/recognize.js)을 함께 한다
-      const [character, recognition] = await Promise.all([makeCharacter(copy), recognizeOrNull(copy)]);
+      // 그림 인식(convert/recognize.js)에는 채우기 전 선 그림을 넣고,
+      // 캐릭터 변환(convert/character.js)에는 안쪽을 채운 그림을 넣는다 (11/23)
+      const recognizing = recognizeOrNull(copy);
+      const fillStart = performance.now();
+      let fill = null;
+      try {
+        fill = fillInside(s, copy);
+      } catch (err) {
+        console.warn('안쪽 채우기 실패, 선 그림 그대로 씀:', err);
+      }
+      const fillMs = performance.now() - fillStart;
+      const [character, recognition] = await Promise.all([makeCharacter(fill ? fill.canvas : copy), recognizing]);
+      if (fill) fill.canvas.width = fill.canvas.height = 0; // 메모리 돌려주기
       const kind = recognition ? recognition.group : '기타'; // 동물 / 식물 / 기타
       const charCanvas = await blobToCanvas(character.image);
       const frames = Motion.makeFrames(charCanvas, kind, FRAME_MAX); // convert/motion.js
@@ -666,7 +807,7 @@
       const seen = recognition
         ? `${recognition.top.slice(0, 3).map((t) => t.label).join(', ')} (${(recognition.score * 100).toFixed(0)}%)`
         : `못 함${recognizerFailed ? ` (${recognizerFailed})` : ''}`;
-      lastInfo = `${pen.no}번: 움직임 ${kind} · 인식 ${seen} · 그림→캐릭터 ${((performance.now() - start) / 1000).toFixed(2)}초`;
+      lastInfo = `${pen.no}번: 움직임 ${kind} · 인식 ${seen} · 채우기 ${(fillMs / 1000).toFixed(2)}초 · 그림→캐릭터 ${((performance.now() - start) / 1000).toFixed(2)}초`;
       renderStatus();
 
       sendChar(c);
