@@ -4,8 +4,10 @@
 끄는 방법: 검은 창에서 Ctrl+C, 또는 창 닫기
 
 - Python에 기본으로 들어 있는 기능만 쓴다. 따로 설치할 것 없음.
-- 그림은 이 PC의 메모리에만 둔다. 파일로 저장하지 않고, 인터넷으로 보내지 않는다.
-  입장 처리하거나 서버를 끄면 사라진다.
+- 그림은 이 PC의 메모리에만 둔다. 파일로 저장하지 않는다. 입장 처리하거나 서버를 끄면 사라진다.
+- 인터넷으로 보내는 것은 'AI 색칠 시험'(/api/colorize) 하나뿐이다 (11/23 팀 결정: 색칠을 위해
+  Google Gemini로 보내도 된다). 이 PC에서 연 화면만 쓸 수 있고, 그림은 보내고 받은 뒤 바로 버린다.
+  키는 .env 파일의 GEMINI_API_KEY에서 읽는다 (앱 코드에는 넣지 않는다).
 - 번호 = 펜 번호 (11/5 결정: 펜 하나 = 진동벨 하나). 칠판 화면이 bell에 펜 번호를 담아 보낸다.
   같은 번호의 예전 캐릭터는 새 캐릭터로 바꾼다 (같은 펜으로 다시 그림 = 같은 아이).
   번호 없이 오면 1~20 중 비어 있는 번호를 순서대로 붙인다 (예비 기능).
@@ -25,6 +27,7 @@ API (화면들이 쓴다)
   DELETE /api/drawings/<id>    입장 처리(삭제)
   POST   /api/clear            전부 삭제
   POST   /api/settings         { speed } — 시계 속도 (1~120배)
+  POST   /api/colorize         { image: PNG, label } → { image, ms, model } — AI 색칠 시험 (이 PC에서만)
 """
 
 import json
@@ -35,6 +38,8 @@ import socket
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -108,6 +113,95 @@ def take_bell():
             next_bell = bell % BELL_MAX + 1
             return bell
     return None
+
+
+# ---- AI 색칠 시험 (11/23 팀 결정) — 숫자·이름은 여기 한 곳에 모아 둔다 ----
+ENV_PATH = os.path.join(ROOT, ".env")
+GEMINI_MODEL = "gemini-3.1-flash-lite-image"   # 가장 싼 이미지 모델 (Nano Banana 2 Lite, 결과는 1024px만)
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
+GEMINI_TIMEOUT = 15                             # 초. 이보다 오래 걸리면 기다리지 않는다
+LABEL_MAX = 40
+# 영어로 보낸다 (모델이 영어 지시를 더 잘 따른다). {label} = 그림 인식 결과 (예: cat)
+COLORIZE_PROMPT = (
+    "This is a child's line drawing. It shows: {label}. Color it in. "
+    "Keep every line exactly as it is: same shape, same position, same thickness. "
+    "Fill only the areas inside the lines with colors that suit this {label}. "
+    "Keep the background plain white. Do not add new objects, text, shadows or background details."
+)
+
+
+def read_env_key():
+    """.env에서 GEMINI_API_KEY를 읽는다. 요청마다 읽으므로 키를 넣은 뒤 서버를 다시 켤 필요가 없다"""
+    try:
+        with open(ENV_PATH, encoding="utf-8-sig") as f:
+            for line in f:
+                name, sep, value = line.strip().partition("=")
+                if sep and name.strip() == "GEMINI_API_KEY":
+                    return value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+class ColorizeError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def call_gemini(key, png_b64, label):
+    """그림(PNG base64)을 Gemini에 보내 색칠된 그림을 받는다 → (mime, base64). 실패하면 ColorizeError"""
+    body = {
+        "contents": [{
+            "parts": [
+                {"text": COLORIZE_PROMPT.format(label=label or "something")},
+                {"inline_data": {"mime_type": "image/png", "data": png_b64}},
+            ],
+        }],
+        "generationConfig": {
+            "responseModalities": ["TEXT", "IMAGE"],
+            "imageConfig": {"aspectRatio": "1:1"},
+        },
+    }
+    req = urllib.request.Request(
+        GEMINI_URL % GEMINI_MODEL,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},  # 키는 주소가 아니라 헤더에
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=GEMINI_TIMEOUT) as res:
+            data = json.loads(res.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = (json.loads(e.read().decode("utf-8")).get("error") or {}).get("message", "")[:200]
+        except (ValueError, UnicodeDecodeError, AttributeError, OSError):
+            pass
+        if e.code == 429:
+            raise ColorizeError(429, "요청이 너무 많거나 사용 한도·결제 문제예요 (429). 잠시 뒤 다시 해 보세요. %s" % detail)
+        if e.code in (401, 403) or (e.code == 400 and "API key" in detail):
+            raise ColorizeError(502, "키가 맞지 않거나 이 키로 쓸 수 없는 모델이에요 (%d). %s" % (e.code, detail))
+        raise ColorizeError(502, "Gemini 오류 %d: %s" % (e.code, detail))
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, (socket.timeout, TimeoutError)):
+            raise ColorizeError(504, "%d초가 넘어서 기다리지 않았어요" % GEMINI_TIMEOUT)
+        raise ColorizeError(502, "인터넷에 연결할 수 없어요 (%s)" % e.reason)
+    except (socket.timeout, TimeoutError):
+        raise ColorizeError(504, "%d초가 넘어서 기다리지 않았어요" % GEMINI_TIMEOUT)
+    except (ValueError, UnicodeDecodeError):
+        raise ColorizeError(502, "Gemini 답을 읽을 수 없어요")
+
+    candidates = data.get("candidates") or []
+    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+    for part in parts:
+        inline = part.get("inlineData") or part.get("inline_data")
+        if inline and inline.get("data"):
+            return inline.get("mimeType") or inline.get("mime_type") or "image/png", inline["data"]
+    why = (data.get("promptFeedback") or {}).get("blockReason") or (candidates[0].get("finishReason") if candidates else "")
+    said = " ".join(p.get("text", "") for p in parts).strip()[:120]
+    raise ColorizeError(502, "그림을 만들어 주지 않았어요 (%s) %s" % (why or "이유 모름", said))
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -210,6 +304,8 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/drawings":
             return self.api_add()
+        if path == "/api/colorize":
+            return self.api_colorize()
         if path == "/api/clear":
             with lock:
                 for k in list(drawings):
@@ -278,6 +374,32 @@ class Handler(SimpleHTTPRequestHandler):
             count = len(drawings)
         print("  → %d번 캐릭터 받음 (%s, %dKB) · 지금 %d명 대기" % (bell, kind, len(image) // 1024, count))
         self.send_json({"id": new_id, "bell": bell, "bornAt": born_at})
+
+    def api_colorize(self):
+        # 같은 와이파이의 다른 기기가 우리 키로 돈을 쓰지 못하게, 이 PC에서 연 화면만 받는다
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            return self.send_error_json(HTTPStatus.FORBIDDEN, "AI 색칠 시험은 서버를 켠 PC에서만 쓸 수 있어요 (localhost)")
+        data = self.read_json()
+        if not isinstance(data, dict):
+            return self.send_error_json(HTTPStatus.BAD_REQUEST, "그림 데이터를 읽을 수 없음 (4MB 이하)")
+        image = data.get("image")
+        label = data.get("label")
+        if not isinstance(image, str) or not image.startswith(PNG_PREFIX):
+            return self.send_error_json(HTTPStatus.BAD_REQUEST, "PNG 그림이 아님")
+        label = " ".join(str(label or "").replace("_", " ").split())[:LABEL_MAX]
+        key = read_env_key()
+        if not key:
+            return self.send_error_json(HTTPStatus.SERVICE_UNAVAILABLE, "키가 없어요: .env 파일의 GEMINI_API_KEY= 뒤에 키를 넣어 주세요")
+        start = time.time()
+        try:
+            mime, out_b64 = call_gemini(key, image[len(PNG_PREFIX):], label)
+        except ColorizeError as e:
+            print("  → AI 색칠 실패 (%.1f초): %s" % (time.time() - start, e.message))
+            return self.send_error_json(e.status, e.message)
+        ms = int((time.time() - start) * 1000)
+        # 그림은 저장하지 않는다. 돌려주고 나면 이 함수가 끝나면서 메모리에서 사라진다
+        print("  → AI 색칠 %.1f초 (%s, 받은 그림 %dKB)" % (ms / 1000, label or "이름 없음", len(out_b64) * 3 // 4 // 1024))
+        self.send_json({"image": "data:%s;base64,%s" % (mime, out_b64), "ms": ms, "model": GEMINI_MODEL})
 
     # ---- DELETE ----
     def do_DELETE(self):
@@ -353,6 +475,8 @@ def main():
     print(" 시연용 빠르게 보기(10배, 30분 → 3분):  칠판 주소 끝에 /?speed=10")
     print(" 처음 켤 때 'Windows 방화벽' 창이 뜨면 [허용]을 눌러 주세요.")
     print(" 그림은 메모리에만 있어요. 이 창을 닫으면 모두 사라져요.")
+    print(" AI 색칠 시험: http://localhost:%d/convert/colorize_test.html  (Gemini 키: %s)"
+          % (port, "있음" if read_env_key() else "없음 - .env에 넣어 주세요"))
     print("=" * 60)
     try:
         server.serve_forever()
