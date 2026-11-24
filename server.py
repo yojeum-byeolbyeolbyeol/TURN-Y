@@ -5,9 +5,10 @@
 
 - Python에 기본으로 들어 있는 기능만 쓴다. 따로 설치할 것 없음.
 - 그림은 이 PC의 메모리에만 둔다. 파일로 저장하지 않는다. 입장 처리하거나 서버를 끄면 사라진다.
-- 인터넷으로 보내는 것은 'AI 색칠 시험'(/api/colorize) 하나뿐이다 (11/23 팀 결정: 색칠을 위해
-  Google Gemini로 보내도 된다). 이 PC에서 연 화면만 쓸 수 있고, 그림은 보내고 받은 뒤 바로 버린다.
+- 인터넷으로 보내는 것은 'AI 색칠'(/api/colorize) 하나뿐이다 (11/23 팀 결정: 색칠을 위해
+  Google Gemini로 보내도 된다). 그림은 보내고 받은 뒤 바로 버린다 (다듬은 결과는 캐릭터 그림으로 메모리에만).
   키는 .env 파일의 GEMINI_API_KEY에서 읽는다 (앱 코드에는 넣지 않는다).
+  칠판에서 쓰려면 칠판 코드(.env의 BOARD_CODE, 없으면 켤 때마다 새로)가 맞아야 한다.
 - 번호 = 펜 번호 (11/5 결정: 펜 하나 = 진동벨 하나). 칠판 화면이 bell에 펜 번호를 담아 보낸다.
   같은 번호의 예전 캐릭터는 새 캐릭터로 바꾼다 (같은 펜으로 다시 그림 = 같은 아이).
   번호 없이 오면 1~20 중 비어 있는 번호를 순서대로 붙인다 (예비 기능).
@@ -27,7 +28,9 @@ API (화면들이 쓴다)
   DELETE /api/drawings/<id>    입장 처리(삭제)
   POST   /api/clear            전부 삭제
   POST   /api/settings         { speed } — 시계 속도 (1~120배)
-  POST   /api/colorize         { image: PNG, label } → { image, ms, model } — AI 색칠 시험 (이 PC에서만)
+  POST   /api/colorize         { id, code, image: PNG, label? } → { image, ms, model, text } — AI 색칠
+                               칠판 코드 + 그림당 한 번 + 1분·하루 한도. 이 PC의 시험 페이지는 code·id 없이도 됨
+  POST   /api/drawings/<id>/image  { code, image } — AI 색칠 그림으로 바꿈 (rev가 올라가서 다른 화면도 바뀜)
 """
 
 import json
@@ -138,17 +141,51 @@ COLORIZE_PROMPT_NO_LABEL = (
 )
 
 
-def read_env_key():
-    """.env에서 GEMINI_API_KEY를 읽는다. 요청마다 읽으므로 키를 넣은 뒤 서버를 다시 켤 필요가 없다"""
+# 칠판(아이패드)에서 쓸 때의 보호 (11/24): 칠판 코드 + 그림당 한 번 + 1분·하루 한도
+COLORIZE_PER_MIN = 10                # 1분에 이만큼까지
+COLORIZE_PER_DAY = 100               # 하루에 이만큼까지 (약 3.4달러)
+
+
+def read_env(name):
+    """.env에서 name=값 을 읽는다. 요청마다 읽으므로 값을 넣은 뒤 서버를 다시 켤 필요가 없다"""
     try:
         with open(ENV_PATH, encoding="utf-8-sig") as f:
             for line in f:
-                name, sep, value = line.strip().partition("=")
-                if sep and name.strip() == "GEMINI_API_KEY":
+                key, sep, value = line.strip().partition("=")
+                if sep and key.strip() == name:
                     return value.strip().strip('"').strip("'")
     except OSError:
         pass
     return ""
+
+
+def read_env_key():
+    return read_env("GEMINI_API_KEY")
+
+
+# 칠판 코드: .env의 BOARD_CODE를 쓴다 (아이패드 홈 화면 주소가 안 바뀌게).
+# 없으면 서버를 켤 때마다 4자리 숫자를 새로 만든다. 서버 창에만 보이고, 칠판 주소에 ?code=로 붙는다
+BOARD_CODE = read_env("BOARD_CODE") or "%04d" % secrets.randbelow(10000)
+BOARD_CODE_FIXED = bool(read_env("BOARD_CODE"))
+
+colorize_times = []                  # 최근 1분 동안 보낸 시각들 (lock 안에서)
+colorize_day = {"date": "", "count": 0}
+
+
+def take_colorize_quota():
+    """한도 안이면 하나 쓰고 None, 넘으면 이유. lock 안에서 부른다"""
+    now = time.time()
+    today = time.strftime("%Y-%m-%d")
+    if colorize_day["date"] != today:
+        colorize_day.update(date=today, count=0)
+    colorize_times[:] = [t for t in colorize_times if now - t < 60]
+    if colorize_day["count"] >= COLORIZE_PER_DAY:
+        return "오늘 AI 색칠 한도(%d장)를 다 썼어요" % COLORIZE_PER_DAY
+    if len(colorize_times) >= COLORIZE_PER_MIN:
+        return "1분에 %d장까지만 색칠해요. 잠시 뒤에 다시 돼요" % COLORIZE_PER_MIN
+    colorize_times.append(now)
+    colorize_day["count"] += 1
+    return None
 
 
 class ColorizeError(Exception):
@@ -340,6 +377,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.api_add()
         if path == "/api/colorize":
             return self.api_colorize()
+        if path.startswith("/api/drawings/") and path.endswith("/image"):
+            return self.api_replace_image(path[len("/api/drawings/"):-len("/image")])
         if path == "/api/clear":
             with lock:
                 for k in list(drawings):
@@ -403,27 +442,53 @@ class Handler(SimpleHTTPRequestHandler):
             new_id = client_id or secrets.token_hex(8)
             drawings[new_id] = {
                 "id": new_id, "bell": bell, "kind": kind, "image": image,
-                "sentAt": sent_at, "bornAt": born_at, "seq": seq,
+                "sentAt": sent_at, "bornAt": born_at, "seq": seq, "rev": 0,
             }
             count = len(drawings)
         print("  → %d번 캐릭터 받음 (%s, %dKB) · 지금 %d명 대기" % (bell, kind, len(image) // 1024, count))
         self.send_json({"id": new_id, "bell": bell, "bornAt": born_at})
 
+    def is_local(self):
+        return self.client_address[0] in ("127.0.0.1", "::1")
+
+    def code_ok(self, data):
+        """칠판 코드 확인. 이 PC에서 연 화면(시험 페이지)은 코드 없이도 된다"""
+        code = data.get("code") if isinstance(data, dict) else None
+        return self.is_local() or (
+            isinstance(code, str) and secrets.compare_digest(code.encode("utf-8"), BOARD_CODE.encode("utf-8")))
+
     def api_colorize(self):
-        # 같은 와이파이의 다른 기기가 우리 키로 돈을 쓰지 못하게, 이 PC에서 연 화면만 받는다
-        if self.client_address[0] not in ("127.0.0.1", "::1"):
-            return self.send_error_json(HTTPStatus.FORBIDDEN, "AI 색칠 시험은 서버를 켠 PC에서만 쓸 수 있어요 (localhost)")
+        # 같은 와이파이의 아무나 우리 키로 돈을 쓰지 못하게 (11/24):
+        # 칠판 코드가 맞아야 하고, 서버가 받은 캐릭터(id)에만 한 번씩, 1분·하루 한도 안에서만 보낸다.
+        # 이 PC에서 연 시험 페이지는 코드·id 없이도 된다 (한도는 같이 센다)
         data = self.read_json()
         if not isinstance(data, dict):
             return self.send_error_json(HTTPStatus.BAD_REQUEST, "그림 데이터를 읽을 수 없음 (4MB 이하)")
+        if not self.code_ok(data):
+            return self.send_error_json(HTTPStatus.FORBIDDEN, "칠판 코드가 맞지 않아요 (서버 창에 나온 칠판 주소로 열어 주세요)")
         image = data.get("image")
         label = data.get("label")
+        drawing_id = data.get("id")
         if not isinstance(image, str) or not image.startswith(PNG_PREFIX):
             return self.send_error_json(HTTPStatus.BAD_REQUEST, "PNG 그림이 아님")
+        if drawing_id is None and not self.is_local():
+            return self.send_error_json(HTTPStatus.BAD_REQUEST, "어느 캐릭터인지(id)가 없어요")
         label = " ".join(str(label or "").replace("_", " ").split())[:LABEL_MAX]
         key = read_env_key()
         if not key:
             return self.send_error_json(HTTPStatus.SERVICE_UNAVAILABLE, "키가 없어요: .env 파일의 GEMINI_API_KEY= 뒤에 키를 넣어 주세요")
+        with lock:
+            if drawing_id is not None:
+                d = drawings.get(drawing_id) if isinstance(drawing_id, str) else None
+                if d is None:
+                    return self.send_error_json(HTTPStatus.NOT_FOUND, "없는 캐릭터예요 (다시 그렸거나 입장함)")
+                if d.get("colorizeTried"):
+                    return self.send_error_json(HTTPStatus.CONFLICT, "이 캐릭터는 이미 색칠을 보냈어요")
+            over = take_colorize_quota()
+            if over:
+                return self.send_error_json(HTTPStatus.TOO_MANY_REQUESTS, over)
+            if drawing_id is not None:
+                d["colorizeTried"] = True
         start = time.time()
         try:
             mime, out_b64, said = call_gemini(key, image[len(PNG_PREFIX):], label)
@@ -435,6 +500,30 @@ class Handler(SimpleHTTPRequestHandler):
         print("  → AI 색칠 %.1f초 (%s, 받은 그림 %dKB)" % (ms / 1000, label or "이름 없이", len(out_b64) * 3 // 4 // 1024))
         self.send_json({"image": "data:%s;base64,%s" % (mime, out_b64), "ms": ms, "model": GEMINI_MODEL,
                         "label": label, "text": said})
+
+    def api_replace_image(self, drawing_id):
+        """칠판이 다듬은 AI 색칠 그림으로 캐릭터 그림을 바꾼다. rev를 올려서 다른 화면들도 받아 가게 한다"""
+        global seq
+        data = self.read_json()
+        if not isinstance(data, dict):
+            return self.send_error_json(HTTPStatus.BAD_REQUEST, "그림 데이터를 읽을 수 없음 (4MB 이하)")
+        if not self.code_ok(data):
+            return self.send_error_json(HTTPStatus.FORBIDDEN, "칠판 코드가 맞지 않아요")
+        image = data.get("image")
+        if not isinstance(image, str) or not image.startswith(PNG_PREFIX):
+            return self.send_error_json(HTTPStatus.BAD_REQUEST, "PNG 그림이 아님")
+        with lock:
+            d = drawings.get(drawing_id)
+            if d is None:
+                return self.send_error_json(HTTPStatus.NOT_FOUND, "없는 캐릭터예요 (다시 그렸거나 입장함)")
+            seq += 1
+            d["image"] = image
+            d["rev"] = d.get("rev", 0) + 1
+            d["colorized"] = True
+            d["seq"] = seq                   # 화면들이 '새로 바뀐 것'으로 받아 간다
+            bell, rev = d["bell"], d["rev"]
+        print("  → %d번 캐릭터 그림을 AI 색칠 그림으로 바꿈 (%dKB)" % (bell, len(image) // 1024))
+        self.send_json({"id": drawing_id, "rev": rev})
 
     # ---- DELETE ----
     def do_DELETE(self):
@@ -501,7 +590,7 @@ def main():
     if not addrs:
         print(" 와이파이 주소를 찾지 못했어요. 와이파이에 연결됐는지 확인해 주세요.")
     for ip in addrs:
-        print(" 칠판(아이패드)에서 열 주소:  http://%s:%d" % (ip, port))
+        print(" 칠판(아이패드)에서 열 주소:  http://%s:%d/?code=%s" % (ip, port, BOARD_CODE))
         print("   (직원용 입장 처리 화면:   http://%s:%d/wall)" % (ip, port))
         print("-" * 60)
     if len(addrs) > 1:
@@ -510,8 +599,11 @@ def main():
     print(" 시연용 빠르게 보기(10배, 30분 → 3분):  칠판 주소 끝에 /?speed=10")
     print(" 처음 켤 때 'Windows 방화벽' 창이 뜨면 [허용]을 눌러 주세요.")
     print(" 그림은 메모리에만 있어요. 이 창을 닫으면 모두 사라져요.")
-    print(" AI 색칠 시험: http://localhost:%d/convert/colorize_test.html  (Gemini 키: %s)"
-          % (port, "있음" if read_env_key() else "없음 - .env에 넣어 주세요"))
+    print(" AI 색칠: Gemini 키 %s · 칠판 코드 %s (%s) · 한도 1분 %d장, 하루 %d장"
+          % ("있음" if read_env_key() else "없음 - .env에 넣어 주세요", BOARD_CODE,
+             ".env에 고정" if BOARD_CODE_FIXED else "켤 때마다 바뀜. 고정하려면 .env에 BOARD_CODE=숫자",
+             COLORIZE_PER_MIN, COLORIZE_PER_DAY))
+    print(" AI 색칠 시험 페이지: http://localhost:%d/convert/colorize_test.html" % port)
     print("=" * 60)
     try:
         server.serve_forever()

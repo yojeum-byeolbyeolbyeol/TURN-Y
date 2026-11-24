@@ -69,15 +69,24 @@
   .char.blink .inner { animation: blink 0.5s ease-in-out infinite alternate; } /* 마지막 10초 */
   .char.leaving .inner { opacity: 0; transition: opacity 3s ease-in; } /* 입장·30분 끝: 걸어 나가며 점점 흐려짐 */
   @keyframes blink { from { opacity: 1; } to { opacity: 0.12; } }
-  .char canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+  /* 11/24 결정: 그림은 원래 색 그대로. 단계 색(--stage: 파랑·노랑·빨강)은 배지와 그림 둘레의 테두리 빛으로만 */
+  .char canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: drop-shadow(0 0 3px var(--stage, transparent)) drop-shadow(0 0 6px var(--stage, transparent));
+    transition: filter 0.6s ease;
+  }
   .bell {
     position: absolute;
     left: 0;
     top: 0;
     padding: 0.1em 0.6em;
     border-radius: 999px;
-    background: var(--pen, #2e7d32); /* 펜 색 */
-    color: var(--ink, #fff);
+    background: var(--stage, var(--pen, #2e7d32)); /* 단계 색 (처음 잠깐은 펜 색) */
+    color: var(--stage-ink, var(--ink, #fff));
+    transition: background-color 0.6s ease, color 0.6s ease;
     font-size: var(--bell-size, 20px);
     font-weight: 800;
     white-space: nowrap;
@@ -266,6 +275,7 @@
   document.documentElement.style.setProperty('--soon-w', SOON_W * 100 + '%');
   // 단계: 0 파랑 자유 / 1 노랑 줄 근처 / 2 빨강 위쪽 가로 줄 / 3 빨강 곧 차례 칸 세로 줄
   const STAGE_COLORS = ['파랑', '노랑', '빨강', '빨강'].map(colorOfName);
+  const STAGE_INKS = ['파랑', '노랑', '빨강', '빨강'].map((n) => PENS.find((p) => p.name === n).ink); // 배지 글자 색 (노랑은 검정)
   const NEAR_LINE_FY = 0.35;     // 10~20분: 화면 위쪽 35% 안에서만 왔다갔다 (줄 근처)
   const NEAR_LINE_FX = 0.25;     // 10~20분: 자기 줄 자리에서 좌우로 이만큼까지만 (곧 차례 칸으로 공간이 좁아져서 0.15 → 0.25, 11/23)
 
@@ -313,6 +323,15 @@
   const showDev = isPreview || params.get('dev') === '1';
   const urlSpeed = Math.min(120, Math.max(1, Number(params.get('speed')) || 1)); // 시연용 빠르게 보기
   const $ = (id) => document.getElementById(id);
+
+  // ===== AI 색칠 (11/24): 캐릭터는 바로 나오고, 서버가 Gemini로 색칠한 그림이 오면 바꿔 끼운다 =====
+  // 칠판 화면에서만 보낸다 (직원 화면은 바뀐 그림을 받기만). 서버 없이 열면 하지 않는다
+  const AI_ON = SERVER_ON && !isStaff;
+  const BOARD_CODE = params.get('code') || ''; // 칠판 코드 (서버 창에 나온 칠판 주소에 붙어 있다)
+  const AI_WAIT_MS = 20000;   // 서버는 15초에 끊는다. 화면은 넉넉히 20초
+  const AI_INPUT_MAX = 1024;  // 보내는 정사각형 그림 최대 크기(px). Gemini 결과도 1024px
+  const AI_BG_TOL = 60;       // 가장자리 배경색과 R·G·B 차이의 합이 이만큼 안이면 배경으로 보고 투명하게
+  const AI_CROP_MARGIN = 8;   // 그림 부분만 자를 때 남길 여유(px)
 
   if (isStaff) {
     document.body.classList.add('staff');
@@ -446,7 +465,7 @@
   }
 
   // ---- 그림 안 색 채우기 (11/23): 선으로 둘러싸인 안쪽을 연한 펜 색으로 ----
-  // 단계 색(파랑·노랑·빨강)은 투명도를 그대로 두고 색만 바꾸므로(tinted), 선은 진하게·안쪽은 연하게 보인다
+  // AI 색칠이 안 되면(서버 없음·실패) 이 그림이 그대로 캐릭터가 된다 (단계 색은 배지·테두리 빛으로만, 11/24)
   const CLOSE_GAP = 30;    // 선 끝이 다른 선(또는 같은 선 반대쪽)과 이만큼(px) 가까우면 안 보이게 이어서 닫는다
   const FILL_ALPHA = 0.35; // 채운 안쪽의 불투명도
 
@@ -802,6 +821,8 @@
       c.image = toPngDataUrl(charCanvas, SEND_MAX);
       c.sentAt = Date.now();
       charCanvas.width = charCanvas.height = 0;
+      // AI 색칠에 보낼 그림: 채우기 전 선 그림을 흰 여백 정사각형으로 (서버가 캐릭터를 받은 뒤 sendChar가 보낸다)
+      if (AI_ON) c.aiInput = makeAiInput(copy, box);
 
       // 개발용 정보 (아이에게 보여주는 문구는 넣지 않는다)
       const seen = recognition
@@ -820,6 +841,168 @@
     }
   }
 
+  // ---- AI 색칠 (11/24) ----
+  // 선 그림(화면 크기 캔버스)에서 그림 부분만 떼어 흰 여백으로 정사각형을 만든다 (늘이거나 자르지 않음)
+  function makeAiInput(lines, box) {
+    const m = 16;
+    const x0 = Math.max(0, Math.floor(box.minX * dpr) - m);
+    const y0 = Math.max(0, Math.floor(box.minY * dpr) - m);
+    const x1 = Math.min(lines.width, Math.ceil(box.maxX * dpr) + m);
+    const y1 = Math.min(lines.height, Math.ceil(box.maxY * dpr) + m);
+    const w = x1 - x0;
+    const h = y1 - y0;
+    if (w <= 0 || h <= 0) return null;
+    const side = Math.max(w, h);
+    const k = Math.min(1, AI_INPUT_MAX / side);
+    const S = Math.max(1, Math.round(side * k));
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, S, S);
+    g.drawImage(lines, x0, y0, w, h, (S - w * k) / 2, (S - h * k) / 2, w * k, h * k);
+    const url = c.toDataURL('image/png');
+    c.width = c.height = 0;
+    return url;
+  }
+
+  // AI 결과 다듬기: 가장자리에서 이어진 배경(흰색·연한 회색)만 투명하게 → 그림 부분만 잘라서 긴 변 480px.
+  // 선 안쪽의 흰색(눈사람 몸 등)은 가장자리와 이어져 있지 않으니 그대로 남는다
+  function cleanAiImage(img) {
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0);
+    const im = g.getImageData(0, 0, w, h);
+    const d = im.data;
+    // 배경색 = 가장자리 픽셀들의 평균
+    let br = 0, bg = 0, bb = 0, bn = 0;
+    const addBorder = (i) => { br += d[i * 4]; bg += d[i * 4 + 1]; bb += d[i * 4 + 2]; bn++; };
+    for (let x = 0; x < w; x++) { addBorder(x); addBorder((h - 1) * w + x); }
+    for (let y = 0; y < h; y++) { addBorder(y * w); addBorder(y * w + w - 1); }
+    br /= bn; bg /= bn; bb /= bn;
+    const isBg = (i) => {
+      const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2];
+      return Math.abs(r - br) + Math.abs(gg - bg) + Math.abs(b - bb) <= AI_BG_TOL || (r > 235 && gg > 235 && b > 235);
+    };
+    const seen = new Uint8Array(w * h);
+    const q = new Int32Array(w * h);
+    let qn = 0;
+    const visit = (i) => { if (!seen[i] && isBg(i)) { seen[i] = 1; q[qn++] = i; } };
+    for (let x = 0; x < w; x++) { visit(x); visit((h - 1) * w + x); }
+    for (let y = 0; y < h; y++) { visit(y * w); visit(y * w + w - 1); }
+    for (let j = 0; j < qn; j++) {
+      const i = q[j];
+      const x = i % w;
+      if (x > 0) visit(i - 1);
+      if (x < w - 1) visit(i + 1);
+      if (i >= w) visit(i - w);
+      if (i < w * (h - 1)) visit(i + w);
+    }
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (let i = 0; i < w * h; i++) {
+      if (seen[i]) { d[i * 4 + 3] = 0; continue; }
+      const x = i % w;
+      const y = (i - x) / w;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    if (maxX < 0) { cv.width = cv.height = 0; return null; } // 그림이 안 남음
+    g.putImageData(im, 0, 0);
+    const sx = Math.max(0, minX - AI_CROP_MARGIN);
+    const sy = Math.max(0, minY - AI_CROP_MARGIN);
+    const sw = Math.min(w, maxX + AI_CROP_MARGIN + 1) - sx;
+    const sh = Math.min(h, maxY + AI_CROP_MARGIN + 1) - sy;
+    const k = SEND_MAX / Math.max(sw, sh); // 긴 변 480px
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(sw * k));
+    out.height = Math.max(1, Math.round(sh * k));
+    out.getContext('2d').drawImage(cv, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    cv.width = cv.height = 0;
+    return out;
+  }
+
+  function loadImg(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('그림을 열 수 없음'));
+      img.src = src;
+    });
+  }
+
+  // 서버에 색칠을 부탁하고, 오면 다듬어서 바꿔 끼운 뒤 서버에도 알린다 (직원 화면도 바뀌게).
+  // 15초가 넘거나 실패하면 앱이 채운 그림을 그대로 쓴다. 그사이 캐릭터가 바뀌었으면(같은 펜으로 다시 그림 등) 버린다
+  async function requestColorize(c) {
+    if (!AI_ON || !c.aiInput || c.aiAsked) return;
+    c.aiAsked = true;
+    const image = c.aiInput;
+    c.aiInput = null;
+    const id = c.id;
+    const alive = () => chars.get(id) === c && !c.gone;
+    const start = performance.now();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), AI_WAIT_MS);
+    let note = '';
+    try {
+      const res = await fetch('/api/colorize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, code: BOARD_CODE, image }), // 이름 없이 → AI가 무엇인지 스스로 알아본다
+        signal: ctrl.signal,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.image) throw new Error((data && data.error) || 'HTTP ' + res.status);
+      if (!alive()) { note = '결과 버림(캐릭터가 바뀜)'; return; }
+      const clean = cleanAiImage(await loadImg(data.image));
+      if (!clean) throw new Error('색칠 그림이 비어 있음');
+      if (!alive()) { clean.width = clean.height = 0; note = '결과 버림(캐릭터가 바뀜)'; return; }
+      const frames = Motion.makeFrames(clean, c.kind, FRAME_MAX);
+      c.image = toPngDataUrl(clean, SEND_MAX);
+      clean.width = clean.height = 0;
+      swapFrames(c, frames);
+      note = `AI 색칠 ${((performance.now() - start) / 1000).toFixed(1)}초`;
+      // 서버 그림도 바꾼다 → 직원 화면이 다음에 물어볼 때 받아 간다
+      c.rev += 1; // 내가 바꾼 것이니 서버에서 다시 받지 않게 미리 올려 둔다
+      const r2 = await fetch(`/api/drawings/${id}/image`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: BOARD_CODE, image: c.image }),
+      });
+      const d2 = await r2.json().catch(() => null);
+      if (r2.ok && d2 && typeof d2.rev === 'number') c.rev = d2.rev;
+      else note += ' · 서버에 못 알림';
+    } catch (err) {
+      note = 'AI 색칠 못 함: ' + (err.name === 'AbortError' ? `${AI_WAIT_MS / 1000}초 넘음` : err.message);
+      console.warn(note);
+    } finally {
+      clearTimeout(timer);
+      if (note) { lastInfo = `${c.bell}번 ${note}`; renderStatus(); }
+    }
+  }
+
+  // 직원 화면 등: 서버에서 그림 번호(rev)가 올라간 캐릭터는 새 그림으로 바꿔 끼운다
+  function updateRemoteImage(c, item) {
+    if (c.revLoading === item.rev) return;
+    c.revLoading = item.rev;
+    loadImg(item.image).then((img) => {
+      if (chars.get(c.id) !== c || c.gone || item.rev <= c.rev) return;
+      const src = document.createElement('canvas');
+      src.width = img.naturalWidth;
+      src.height = img.naturalHeight;
+      src.getContext('2d').drawImage(img, 0, 0);
+      const frames = Motion.makeFrames(src, c.kind, FRAME_MAX);
+      src.width = src.height = 0;
+      c.rev = item.rev;
+      swapFrames(c, frames);
+    }).catch(() => { c.revLoading = 0; });
+  }
+
   function newId() {
     const a = new Uint8Array(8);
     crypto.getRandomValues(a);
@@ -830,40 +1013,45 @@
   const stage = $('stage');
   const chars = new Map(); // id → 캐릭터
 
-  // 색 칠하기: 공용 캔버스 하나에 칠해서 그린다 (캐릭터마다 색 캔버스를 따로 만들지 않아 메모리를 아낀다)
-  const scratch = document.createElement('canvas');
-  const sg = scratch.getContext('2d');
-  function tinted(frame, color) {
-    if (!color) return frame;
-    if (scratch.width !== frame.width || scratch.height !== frame.height) {
-      scratch.width = frame.width;
-      scratch.height = frame.height;
-    }
-    sg.globalCompositeOperation = 'source-over';
-    sg.clearRect(0, 0, scratch.width, scratch.height);
-    sg.drawImage(frame, 0, 0);
-    sg.globalCompositeOperation = 'source-in'; // 그림이 있는 곳에만 칠해진다
-    sg.fillStyle = color;
-    sg.fillRect(0, 0, scratch.width, scratch.height);
-    sg.globalCompositeOperation = 'source-over';
-    return scratch;
-  }
-
-  // 장면 1→2→3→2 왕복 (동물·식물·기타 제자리 움직임) + 색이 바뀌는 중이면 이전 색 위에 새 색을 점점 진하게
+  // 장면 1→2→3→2 왕복 (동물·식물·기타 제자리 움직임).
+  // 그림이 바뀌는 중(AI 색칠 그림으로 바꿔 끼움)이면 예전 그림 위에 새 그림을 0.6초 동안 점점 진하게
   function drawChar(c, now) {
     const i = Motion.ORDER[Math.floor(Math.max(0, now - c.start) / MOTION_MS) % Motion.ORDER.length];
-    const fading = c.fadeStart > 0 && now - c.fadeStart < COLOR_FADE_MS;
-    if (i === c.lastDrawn && !fading && !c.dirty) return;
-    const f = c.frames[i];
-    c.g.clearRect(0, 0, c.canvas.width, c.canvas.height);
-    if (fading) {
-      c.g.drawImage(tinted(f, c.prevColor), 0, 0);
-      c.g.globalAlpha = Math.min(1, (now - c.fadeStart) / COLOR_FADE_MS);
+    const fading = !!c.prevFrames && now - c.swapStart < COLOR_FADE_MS;
+    if (!fading && c.prevFrames) { // 다 바뀌었으면 예전 그림은 버린다
+      for (const f of c.prevFrames) f.width = f.height = 0;
+      c.prevFrames = null;
+      c.dirty = true;
     }
-    c.g.drawImage(tinted(f, c.color), 0, 0);
+    if (i === c.lastDrawn && !fading && !c.dirty) return;
+    const W = c.canvas.width;
+    const H = c.canvas.height;
+    c.g.clearRect(0, 0, W, H);
+    if (fading) {
+      drawFit(c.g, c.prevFrames[i], W, H);
+      c.g.globalAlpha = Math.min(1, (now - c.swapStart) / COLOR_FADE_MS);
+    }
+    drawFit(c.g, c.frames[i], W, H);
     c.g.globalAlpha = 1;
     c.lastDrawn = i;
     c.dirty = fading;
+  }
+  // 크기가 다른 장면도 늘이지 않고 가운데에 맞춰 그린다
+  function drawFit(g, f, W, H) {
+    const k = Math.min(W / f.width, H / f.height);
+    const w = f.width * k;
+    const h = f.height * k;
+    g.drawImage(f, (W - w) / 2, (H - h) / 2, w, h);
+  }
+  // 캐릭터 그림을 새 장면들로 바꿔 끼운다 (0.6초 동안 스르르). 칠판·직원 화면 같이 쓴다
+  function swapFrames(c, frames) {
+    if (c.prevFrames) for (const f of c.prevFrames) f.width = f.height = 0;
+    c.prevFrames = c.frames;
+    c.frames = frames;
+    const side = Math.max(frames[0].width, frames[0].height, c.prevFrames[0].width, c.prevFrames[0].height);
+    c.canvas.width = c.canvas.height = side; // 정사각형 캔버스에 둘 다 가운데 맞춤 (CSS가 칸에 맞춰 줄임)
+    c.swapStart = performance.now();
+    c.dirty = true;
   }
   function tick(now) {
     for (const c of chars.values()) drawChar(c, now);
@@ -1086,9 +1274,7 @@
         const before = c.stage;
         c.stage = st;
         c.el.dataset.stage = st;
-        c.prevColor = c.color;               // 처음에는 원래 색(펜 색)에서 파랑으로
-        c.color = STAGE_COLORS[st];
-        c.fadeStart = performance.now();
+        setStageColor(c, STAGE_COLORS[st], STAGE_INKS[st]); // 배지·테두리 빛만. 처음에는 펜 색에서 파랑으로
         if (st >= 2 || before >= 2) lineChanged = true; // 가로 줄에 서거나, 곧 차례 칸으로 걸어 들어간다
         else if (before >= 0) wander(c);     // 노랑이 되면 바로 줄 근처로 걸어간다
       }
@@ -1152,9 +1338,10 @@
       frames: opts.frames,
       bornAt: opts.bornAt,
       stage: -1,          // 아직 단계 전 (곧 updateStages가 정한다)
-      color: null,        // null = 원래 색
-      prevColor: null,
-      fadeStart: 0,
+      prevFrames: null,   // AI 색칠 그림으로 바꾸는 중이면 예전 장면들
+      swapStart: 0,
+      kind: opts.kind || '기타',
+      rev: opts.rev || 0, // 서버의 그림 번호 (AI 색칠 그림으로 바뀌면 올라간다)
       spot: { fx: 0.5, fy: 0.5 },
       lineIndex: 0,
       lineCount: 1,
@@ -1198,13 +1385,19 @@
     return c;
   }
 
-  // 번호 배지: 펜 번호와 펜 색
+  // 번호 배지: 펜 번호. 바탕은 단계 색(setStageColor), 단계 전 처음 잠깐은 펜 색
   function setBell(c, bell) {
     c.bell = bell;
     c.bellEl.textContent = bell ? `${bell}번` : '';
     const pen = penOf(bell);
     c.bellEl.style.setProperty('--pen', pen ? pen.color : '#2e7d32');
     c.bellEl.style.setProperty('--ink', pen ? pen.ink : '#fff');
+    if (c.stage < 0 && pen) setStageColor(c, pen.color, pen.ink);
+  }
+  // 단계 색은 배지 바탕과 그림 둘레 빛으로만 보인다 (그림은 원래 색 그대로, 11/24 결정). 0.6초 동안 스르르 (CSS)
+  function setStageColor(c, color, ink) {
+    c.el.style.setProperty('--stage', color);
+    c.el.style.setProperty('--stage-ink', ink);
   }
 
   function removeChar(id) {
@@ -1213,6 +1406,9 @@
     chars.delete(id);
     for (const t of c.timers) { clearTimeout(t); clearInterval(t); }
     for (const f of c.frames) f.width = f.height = 0; // 메모리 돌려주기
+    if (c.prevFrames) for (const f of c.prevFrames) f.width = f.height = 0;
+    c.prevFrames = null;
+    c.aiInput = null;
     c.canvas.width = c.canvas.height = 0;
     c.el.remove();
     relayoutAll();
@@ -1234,7 +1430,7 @@
       const kind = Motion.KINDS.includes(item.kind) ? item.kind : '기타';
       const frames = Motion.makeFrames(src, kind, FRAME_MAX);
       src.width = src.height = 0;
-      createChar({ id: item.id, bell: item.bell, frames, bornAt: Number(item.bornAt) || vnow() });
+      createChar({ id: item.id, bell: item.bell, frames, bornAt: Number(item.bornAt) || vnow(), kind, rev: item.rev || 0 });
     };
     img.onerror = () => loading.delete(item.id);
     img.src = item.image;
@@ -1304,6 +1500,7 @@
       knownIds.add(c.id);
       lastInfo += ` · 보냄 ${((performance.now() - start) / 1000).toFixed(2)}초`;
       renderStatus();
+      requestColorize(c); // 서버가 캐릭터를 받았으니 AI 색칠을 부탁한다 (기다리지 않음)
     } catch (err) {
       console.warn('PC 서버로 보내기 실패:', err);
       c.unsent = true; // 서버가 다시 연결되면 또 보낸다
@@ -1341,9 +1538,10 @@
       for (const item of st.items) {
         if (!knownIds.has(item.id)) continue;
         const mine = chars.get(item.id);
-        if (mine) {                    // 이 화면에서 만든 캐릭터
+        if (mine) {                    // 이미 있는 캐릭터
           mine.localOnly = false;
           if (typeof item.bornAt === 'number') mine.bornAt = item.bornAt;
+          if ((item.rev || 0) > mine.rev) updateRemoteImage(mine, item); // AI 색칠 그림으로 바뀜
         } else {
           addRemoteChar(item);
         }
