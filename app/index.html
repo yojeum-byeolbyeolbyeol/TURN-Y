@@ -70,7 +70,8 @@
   .char.leaving .inner { opacity: 0; transition: opacity 3s ease-in; } /* 입장·30분 끝: 걸어 나가며 점점 흐려짐 */
   /* 마지막 반짝임 (11/24): 그림은 또렷하게 두고, 둘레 빛만 크게 세졌다 약해졌다.
      30분 끝·입장 처리로 걸어 나가는 동안에도 계속. 반짝이는 캐릭터(.sparkle)에만 켜진다.
-     빛 크기·색·리듬은 JS의 SPARKLE_* 숫자 → '번쩍' 애니메이션(glowFlash)은 JS가 그 숫자로 만들어 넣는다 */
+     빛 크기·간격은 JS의 SPARKLE_* 숫자 → 아래 @keyframes glowPulse는 JS가 그 숫자로 만들어 넣는다 */
+  .char.sparkle canvas { animation: glowPulse var(--spark-ms, 0.5s) ease-in-out infinite alternate; }
   /* 큰 빛(셀 때 약 37px까지 진하게 퍼짐)이 옆 캐릭터 그림을 덮지 않게, 반짝이는 캐릭터는 한 층 아래에 둔다.
      빛은 옆 그림 '뒤로' 퍼져서 옆 그림 둘레 빈 곳에만 보인다 */
   .char { z-index: 1; }
@@ -246,6 +247,8 @@
   }
   @media (prefers-reduced-motion: reduce) {
     #ghosts canvas, .char .inner, .pen { transition: none; }
+    /* 동작 줄이기: 반짝이지 않고 빛만 세게 고정 (빛 크기는 JS가 넣는 --glow-strong) */
+    .char.sparkle canvas { animation: none; filter: var(--glow-strong); }
   }
 </style>
 </head>
@@ -296,44 +299,18 @@
   const MIN = 60 * 1000;
   const LIFE_MS = 30 * MIN;      // 캐릭터 하나가 있는 시간
   const STAGE_MS = 10 * MIN;     // 10분마다 색·움직임이 바뀐다
-  // 마지막 반짝임 (11/24): 그림은 깜빡이지 않고, 둘레 빛이 '번쩍'인다 (흰 배경에서도 잘 보이게)
-  //  - 빛은 두 겹: 그림 바로 둘레는 진한 금색, 그 바깥은 단계 색(빨강). 색은 불투명(100%)
-  //  - 셀 때는 두 겹을 각각 한 번 더 겹치고(4겹), 그림 밝기를 112%로
-  //  - 리듬: 0.1초 만에 확 켜지고 0.6초 동안 천천히 꺼짐, 0.8초마다 반복
-  //  - 시험: 주소 끝에 &glow=yellow 를 붙이면 안쪽·바깥 모두 노랑
+  // 마지막 반짝임 (11/24): 그림은 깜빡이지 않고, 둘레 빛이 크게 세졌다 약해졌다 한다
   const SPARKLE_LAST_MS = 10 * 1000;  // 사라지기 전 반짝이는 시간 (진짜 시간 10초. 빠르게 보기에서도 10초)
-  const SPARKLE_GLOW_LOW = [6, 16];   // 약할 때 빛 번짐(px): 안쪽(금색)·바깥쪽(단계 색) (평소 빛은 3·6px)
+  const SPARKLE_MS = 500;             // 둘레 빛이 세졌다 약해졌다 하는 간격
+  const SPARKLE_GLOW_LOW = [6, 16];   // 약할 때 빛 번짐(px): 안쪽·바깥쪽 두 겹 (평소 빛은 3·6px)
   const SPARKLE_GLOW_HIGH = [12, 32]; // 셀 때 빛 번짐(px): 약할 때의 두 배
-  const SPARKLE_PERIOD_MS = 800;      // 한 번 번쩍이는 데 걸리는 시간 (이만큼마다 반복)
-  const SPARKLE_ON_MS = 100;          // 확 켜지는 시간
-  const SPARKLE_FADE_MS = 600;        // 천천히 꺼지는 시간 (남은 0.1초는 약한 빛으로 쉼)
-  const SPARKLE_BRIGHT = 1.12;        // 셀 때 그림 밝기 (112%)
-  const SPARKLE_INNER = '#FFB300';    // 안쪽 빛: 진한 금색
-  const SPARKLE_OUTER = 'var(--stage)'; // 바깥 빛: 단계 색 (마지막 10초는 빨강)
-  const SPARKLE_TEST_YELLOW = '#FFD600'; // &glow=yellow 시험용: 안쪽·바깥 모두 이 노랑
   {
-    // 매 순간 같은 모양(밝기 1개 + 빛 4겹)으로 써야 부드럽게 바뀐다. 약할 때 겹친 두 겹은 투명으로 둔다
-    const ds = (px, color) => `drop-shadow(0 0 ${px}px ${color})`;
-    const look = ([a, b], doubled, bright) => `brightness(${bright}) `
-      + `${ds(a, 'var(--glow-in)')} ${ds(a, doubled ? 'var(--glow-in)' : 'transparent')} `
-      + `${ds(b, 'var(--glow-out)')} ${ds(b, doubled ? 'var(--glow-out)' : 'transparent')}`;
-    const low = look(SPARKLE_GLOW_LOW, false, 1);
-    const high = look(SPARKLE_GLOW_HIGH, true, SPARKLE_BRIGHT);
-    const on = (SPARKLE_ON_MS / SPARKLE_PERIOD_MS * 100).toFixed(2);
-    const off = ((SPARKLE_ON_MS + SPARKLE_FADE_MS) / SPARKLE_PERIOD_MS * 100).toFixed(2);
-    const yellow = new URLSearchParams(location.search).get('glow') === 'yellow';
+    const glow = ([a, b]) => `drop-shadow(0 0 ${a}px var(--stage)) drop-shadow(0 0 ${b}px var(--stage))`;
     const css = document.createElement('style');
-    css.textContent = `
-      .char { --glow-in: ${yellow ? SPARKLE_TEST_YELLOW : SPARKLE_INNER}; --glow-out: ${yellow ? SPARKLE_TEST_YELLOW : SPARKLE_OUTER}; }
-      .char.sparkle canvas { animation: glowFlash ${SPARKLE_PERIOD_MS}ms linear infinite; }
-      @keyframes glowFlash {
-        0% { filter: ${low}; animation-timing-function: ease-out; }
-        ${on}% { filter: ${high}; animation-timing-function: ease-in; }
-        ${off}% { filter: ${low}; }
-        100% { filter: ${low}; }
-      }
-      @media (prefers-reduced-motion: reduce) { .char.sparkle canvas { animation: none; filter: ${high}; } }`;
+    css.textContent = `@keyframes glowPulse { from { filter: ${glow(SPARKLE_GLOW_LOW)}; } to { filter: ${glow(SPARKLE_GLOW_HIGH)}; } }`;
     document.head.append(css);
+    document.documentElement.style.setProperty('--spark-ms', SPARKLE_MS + 'ms');
+    document.documentElement.style.setProperty('--glow-strong', glow(SPARKLE_GLOW_HIGH));
   }
   const colorOfName = (name) => PENS.find((p) => p.name === name).color;
   const SOON_MS = 25 * MIN;      // 25~30분(남은 5분): 왼쪽 회색 칸에 세로 한 줄로 선다 (11/23 결정)
@@ -1397,7 +1374,7 @@
         else if (before >= 0) wander(c);     // 노랑이 되면 바로 줄 근처로 걸어간다
       }
       const leftReal = (LIFE_MS - age) / clock.speed;
-      setSparkle(c, leftReal <= SPARKLE_LAST_MS); // 마지막 10초: 둘레 빛 번쩍임 (그림은 또렷하게)
+      setSparkle(c, leftReal <= SPARKLE_LAST_MS); // 마지막 10초: 둘레 빛·별 반짝임 (그림은 또렷하게)
     }
     if (lineChanged) layoutLine('walk');
   }
