@@ -128,6 +128,14 @@ COLORIZE_PROMPT = (
     "Fill only the areas inside the lines with colors that suit this {label}. "
     "Keep the background plain white. Do not add new objects, text, shadows or background details."
 )
+# 이름 없이 보낼 때 (11/24): 무엇을 그렸는지 모델이 스스로 알아보게 한다
+COLORIZE_PROMPT_NO_LABEL = (
+    "This is a child's line drawing. First figure out by yourself what the child drew, "
+    "then color it in with colors that suit that thing. "
+    "Keep every line exactly as it is: same shape, same position, same thickness. "
+    "Fill only the areas inside the lines. "
+    "Keep the background plain white. Do not add new objects, text, shadows or background details."
+)
 
 
 def read_env_key():
@@ -178,7 +186,7 @@ def call_gemini_once(key, png_b64, label):
     body = {
         "contents": [{
             "parts": [
-                {"text": COLORIZE_PROMPT.format(label=label or "something")},
+                {"text": COLORIZE_PROMPT.format(label=label) if label else COLORIZE_PROMPT_NO_LABEL},
                 {"inline_data": {"mime_type": "image/png", "data": png_b64}},
             ],
         }],
@@ -218,12 +226,12 @@ def call_gemini_once(key, png_b64, label):
 
     candidates = data.get("candidates") or []
     parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+    said = " ".join(p.get("text", "") for p in parts if not p.get("thought")).strip()[:200]  # 모델이 같이 보낸 글 (있으면)
     for part in parts:
         inline = part.get("inlineData") or part.get("inline_data")
         if inline and inline.get("data"):
-            return inline.get("mimeType") or inline.get("mime_type") or "image/png", inline["data"]
+            return inline.get("mimeType") or inline.get("mime_type") or "image/png", inline["data"], said
     why = (data.get("promptFeedback") or {}).get("blockReason") or (candidates[0].get("finishReason") if candidates else "")
-    said = " ".join(p.get("text", "") for p in parts).strip()[:120]
     raise ColorizeError(502, "그림을 만들어 주지 않았어요 (%s) %s" % (why or "이유 모름", said))
 
 
@@ -418,14 +426,15 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_error_json(HTTPStatus.SERVICE_UNAVAILABLE, "키가 없어요: .env 파일의 GEMINI_API_KEY= 뒤에 키를 넣어 주세요")
         start = time.time()
         try:
-            mime, out_b64 = call_gemini(key, image[len(PNG_PREFIX):], label)
+            mime, out_b64, said = call_gemini(key, image[len(PNG_PREFIX):], label)
         except ColorizeError as e:
             print("  → AI 색칠 실패 (%.1f초): %s" % (time.time() - start, e.message))
             return self.send_error_json(e.status, e.message)
         ms = int((time.time() - start) * 1000)
         # 그림은 저장하지 않는다. 돌려주고 나면 이 함수가 끝나면서 메모리에서 사라진다
-        print("  → AI 색칠 %.1f초 (%s, 받은 그림 %dKB)" % (ms / 1000, label or "이름 없음", len(out_b64) * 3 // 4 // 1024))
-        self.send_json({"image": "data:%s;base64,%s" % (mime, out_b64), "ms": ms, "model": GEMINI_MODEL})
+        print("  → AI 색칠 %.1f초 (%s, 받은 그림 %dKB)" % (ms / 1000, label or "이름 없이", len(out_b64) * 3 // 4 // 1024))
+        self.send_json({"image": "data:%s;base64,%s" % (mime, out_b64), "ms": ms, "model": GEMINI_MODEL,
+                        "label": label, "text": said})
 
     # ---- DELETE ----
     def do_DELETE(self):

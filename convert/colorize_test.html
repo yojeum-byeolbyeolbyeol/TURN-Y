@@ -65,6 +65,7 @@
 <div class="row">
   <label class="file">그림 고르기<input type="file" id="pick" accept="image/png,image/jpeg"></label>
   <label class="name">그림 이름 <input type="text" id="label" placeholder="예: cat" maxlength="40"></label>
+  <label class="name"><input type="checkbox" id="noLabel" style="width:24px;height:24px;min-height:0"> 이름 없이 보내기</label>
   <button type="button" id="go" disabled>색칠하기</button>
   <button type="button" id="save" disabled>결과 내려받기</button>
 </div>
@@ -179,14 +180,17 @@
     const start = performance.now();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), CLIENT_WAIT_MS);
-    setStatus('Gemini에 보내는 중… (최대 15초)');
+    // 이름 칸이 비어 있거나 '이름 없이 보내기'를 켜면 이름 없이 보낸다 → AI가 무엇을 그렸는지 스스로 알아본다
+    const label = $('noLabel').checked ? '' : $('label').value.trim();
+    const how = label ? `이름 '${label}'` : '이름 없이';
+    setStatus(`Gemini에 보내는 중… (${how}, 최대 15초)`);
     try {
       let res;
       try {
         res = await fetch('/api/colorize', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: square.toDataURL('image/png'), label: $('label').value.trim() }),
+          body: JSON.stringify({ image: square.toDataURL('image/png'), label }),
           signal: ctrl.signal,
         });
       } catch (err) {
@@ -210,7 +214,8 @@
       $('save').disabled = !resultBlob;
       if (data.model) $('model').textContent = data.model;
       const total = (performance.now() - start) / 1000;
-      setStatus(`완료: 전체 ${total.toFixed(1)}초 (Gemini ${(data.ms / 1000).toFixed(1)}초) · 결과 ${out.width}×${out.height}`);
+      setStatus(`완료 (${how}): 전체 ${total.toFixed(1)}초 (Gemini ${(data.ms / 1000).toFixed(1)}초) · 결과 ${out.width}×${out.height}`
+        + (data.text ? ` · AI가 한 말: ${data.text}` : ''));
     } catch (err) {
       $('resultBox').textContent = '실패';
       setStatus(`실패: ${err.message}`, true);
