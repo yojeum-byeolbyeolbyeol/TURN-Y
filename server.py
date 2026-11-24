@@ -27,7 +27,7 @@ API (화면들이 쓴다)
                                bells는 지금 사용 중인 펜 번호들 (캐릭터가 화면에 있는 펜),
                                gone은 최근 30초 동안 사라진 캐릭터와 이유 { id: "enter"|"expire"|"replace"|"clear" }
   DELETE /api/drawings/<id>    입장 처리(삭제)
-  POST   /api/clear            전부 삭제
+  POST   /api/clear            { code? } 전부 삭제 — 이 PC이거나 칠판 코드가 맞을 때만
   POST   /api/settings         { speed } — 시계 속도 (1~120배)
   POST   /api/colorize         { id, code, image: PNG, label? } → { image, ms, model, text } — AI 색칠
                                칠판 코드 + 그림당 한 번 + 1분·하루 한도. 이 PC의 시험 페이지는 code·id 없이도 됨
@@ -383,6 +383,9 @@ class Handler(SimpleHTTPRequestHandler):
         if path.startswith("/api/drawings/") and path.endswith("/image"):
             return self.api_replace_image(path[len("/api/drawings/"):-len("/image")])
         if path == "/api/clear":
+            # 같은 와이파이의 아무나 전부 지우지 못하게: 이 PC이거나 칠판 코드가 맞을 때만 (11/24)
+            if not self.code_ok(self.read_json()):
+                return self.send_error_json(HTTPStatus.FORBIDDEN, "전부 삭제는 서버를 켠 PC나 칠판 코드로만 할 수 있어요")
             with lock:
                 for k in list(drawings):
                     mark_gone(k, "clear")
