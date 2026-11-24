@@ -23,7 +23,8 @@
 API (화면들이 쓴다)
   POST   /api/drawings         { id?, bell?, kind, image, sentAt } → { id, bell, bornAt }
                                id를 같이 보내면, 같은 id로 다시 보내도 한 번만 들어간다
-  GET    /api/state?since=N    { boot, seq, vnow, speed, ids, items, gone } — items는 N보다 새 그림만,
+  GET    /api/state?since=N    { boot, seq, vnow, speed, ids, items, gone, bells } — items는 N보다 새 그림만,
+                               bells는 지금 사용 중인 펜 번호들 (캐릭터가 화면에 있는 펜),
                                gone은 최근 30초 동안 사라진 캐릭터와 이유 { id: "enter"|"expire"|"replace"|"clear" }
   DELETE /api/drawings/<id>    입장 처리(삭제)
   POST   /api/clear            전부 삭제
@@ -144,6 +145,7 @@ COLORIZE_PROMPT_NO_LABEL = (
 # 칠판(아이패드)에서 쓸 때의 보호 (11/24): 칠판 코드 + 그림당 한 번 + 1분·하루 한도
 COLORIZE_PER_MIN = 10                # 1분에 이만큼까지
 COLORIZE_PER_DAY = 100               # 하루에 이만큼까지 (약 3.4달러)
+COLORIZE_PER_PEN = 3                 # 펜 하나(같은 캐릭터 30분 동안, 다시 그려도 이어서)당 이만큼까지 (11/24)
 
 
 def read_env(name):
@@ -367,6 +369,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "ids": [d["id"] for d in ordered],
                 "items": [d for d in ordered if d["seq"] > since],
                 "gone": {k: g["why"] for k, g in recent_gone.items()},
+                "bells": sorted({d["bell"] for d in drawings.values()}),  # 사용 중인 펜 (11/24 펜 돌려쓰기)
             }
         self.send_json(data)
 
@@ -428,21 +431,24 @@ class Handler(SimpleHTTPRequestHandler):
                 same = drawings[client_id]
                 return self.send_json({"id": same["id"], "bell": same["bell"], "bornAt": same["bornAt"]})
             born_at = vnow()
+            colorize_count = 0
             if bell is None:
                 bell = take_bell()  # 번호 없이 온 경우만 (예비)
                 if bell is None:
                     return self.send_error_json(HTTPStatus.CONFLICT, "대기 인원이 가득 찼어요 (%d명)" % BELL_MAX)
             else:
-                # 펜 번호: 같은 번호(같은 펜 = 같은 아이)의 예전 캐릭터는 지우고, 30분 시간은 이어서 간다
+                # 펜 번호: 같은 번호(같은 펜 = 같은 아이)의 예전 캐릭터는 지우고, 30분 시간과
+                # AI 색칠 횟수(펜당 COLORIZE_PER_PEN번)는 이어서 간다
                 for old in [k for k, d in drawings.items() if d["bell"] == bell]:
                     born_at = min(born_at, drawings[old]["bornAt"])
+                    colorize_count = max(colorize_count, drawings[old].get("colorizeCount", 0))
                     del drawings[old]
                     mark_gone(old, "replace")
             seq += 1
             new_id = client_id or secrets.token_hex(8)
             drawings[new_id] = {
                 "id": new_id, "bell": bell, "kind": kind, "image": image,
-                "sentAt": sent_at, "bornAt": born_at, "seq": seq, "rev": 0,
+                "sentAt": sent_at, "bornAt": born_at, "seq": seq, "rev": 0, "colorizeCount": colorize_count,
             }
             count = len(drawings)
         print("  → %d번 캐릭터 받음 (%s, %dKB) · 지금 %d명 대기" % (bell, kind, len(image) // 1024, count))
@@ -484,11 +490,15 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_error_json(HTTPStatus.NOT_FOUND, "없는 캐릭터예요 (다시 그렸거나 입장함)")
                 if d.get("colorizeTried"):
                     return self.send_error_json(HTTPStatus.CONFLICT, "이 캐릭터는 이미 색칠을 보냈어요")
+                if d.get("colorizeCount", 0) >= COLORIZE_PER_PEN:
+                    return self.send_error_json(
+                        HTTPStatus.TOO_MANY_REQUESTS, "이 펜은 AI 색칠을 %d번 다 썼어요" % COLORIZE_PER_PEN)
             over = take_colorize_quota()
             if over:
                 return self.send_error_json(HTTPStatus.TOO_MANY_REQUESTS, over)
             if drawing_id is not None:
                 d["colorizeTried"] = True
+                d["colorizeCount"] = d.get("colorizeCount", 0) + 1
         start = time.time()
         try:
             mime, out_b64, said = call_gemini(key, image[len(PNG_PREFIX):], label)
@@ -599,10 +609,10 @@ def main():
     print(" 시연용 빠르게 보기(10배, 30분 → 3분):  칠판 주소 끝에 /?speed=10")
     print(" 처음 켤 때 'Windows 방화벽' 창이 뜨면 [허용]을 눌러 주세요.")
     print(" 그림은 메모리에만 있어요. 이 창을 닫으면 모두 사라져요.")
-    print(" AI 색칠: Gemini 키 %s · 칠판 코드 %s (%s) · 한도 1분 %d장, 하루 %d장"
+    print(" AI 색칠: Gemini 키 %s · 칠판 코드 %s (%s) · 한도 1분 %d장, 하루 %d장, 펜당 %d번"
           % ("있음" if read_env_key() else "없음 - .env에 넣어 주세요", BOARD_CODE,
              ".env에 고정" if BOARD_CODE_FIXED else "켤 때마다 바뀜. 고정하려면 .env에 BOARD_CODE=숫자",
-             COLORIZE_PER_MIN, COLORIZE_PER_DAY))
+             COLORIZE_PER_MIN, COLORIZE_PER_DAY, COLORIZE_PER_PEN))
     print(" AI 색칠 시험 페이지: http://localhost:%d/convert/colorize_test.html" % port)
     print("=" * 60)
     try:
