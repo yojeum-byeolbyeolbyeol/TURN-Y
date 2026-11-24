@@ -151,6 +151,29 @@ class ColorizeError(Exception):
 
 
 def call_gemini(key, png_b64, label):
+    """call_gemini_once를 따로 돌리고 전체 GEMINI_TIMEOUT초만 기다린다.
+    (urllib의 timeout은 '조금씩 오다 멈춘 시간'만 재서, 답이 천천히 오면 전체 시간으로는 끊지 못한다)"""
+    box = {}
+
+    def work():
+        try:
+            box["ok"] = call_gemini_once(key, png_b64, label)
+        except ColorizeError as e:
+            box["err"] = e
+        except Exception as e:  # 예상 못 한 오류도 서버를 멈추지 않게
+            box["err"] = ColorizeError(502, "알 수 없는 오류: %s" % e)
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(GEMINI_TIMEOUT)
+    if t.is_alive():  # 늦게 온 답은 그 스레드가 받아서 버린다
+        raise ColorizeError(504, "%d초가 넘어서 기다리지 않았어요" % GEMINI_TIMEOUT)
+    if "err" in box:
+        raise box["err"]
+    return box["ok"]
+
+
+def call_gemini_once(key, png_b64, label):
     """그림(PNG base64)을 Gemini에 보내 색칠된 그림을 받는다 → (mime, base64). 실패하면 ColorizeError"""
     body = {
         "contents": [{
@@ -237,7 +260,10 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            pass  # 화면이 먼저 기다리기를 그만두고 연결을 끊은 경우. 서버는 그냥 넘어간다
 
     def send_error_json(self, status, message):
         self.send_json({"error": message}, status)
