@@ -66,9 +66,34 @@
   .char { position: absolute; left: 0; top: 0; will-change: transform; }
   .char .inner { position: absolute; inset: 0; transition: opacity 0.4s ease; }
   .char.new .inner { opacity: 0; }  /* 나타날 때 스르르 */
-  .char.blink .inner { animation: blink 0.5s ease-in-out infinite alternate; } /* 마지막 10초 */
   .char.leaving .inner { opacity: 0; transition: opacity 3s ease-in; } /* 입장·30분 끝: 걸어 나가며 점점 흐려짐 */
-  @keyframes blink { from { opacity: 1; } to { opacity: 0.12; } }
+  /* 마지막 반짝임 (11/24): 그림은 또렷하게 두고, 둘레 빛이 세졌다 약해졌다 + 작은 별(✦)이 반짝.
+     30분 끝·입장 처리로 걸어 나가는 동안에도 계속. 간격·별 개수는 JS의 SPARKLE_* 숫자 */
+  .char.sparkle canvas { animation: glowPulse var(--spark-ms, 0.5s) ease-in-out infinite alternate; }
+  @keyframes glowPulse {
+    from { filter: drop-shadow(0 0 3px var(--stage)) drop-shadow(0 0 6px var(--stage)); }
+    to { filter: drop-shadow(0 0 6px var(--stage)) drop-shadow(0 0 16px var(--stage)); }
+  }
+  .char .star { position: absolute; left: var(--sx); top: var(--sy); width: 0; height: 0; display: none; pointer-events: none; }
+  .char.sparkle .star { display: block; }
+  .char .star::before {
+    content: '✦';
+    position: absolute;
+    left: 0;
+    top: 0;
+    font-size: calc(var(--bell-size, 20px) * 1.2);
+    line-height: 1;
+    color: var(--stage);
+    text-shadow: 0 0 3px #fff, 0 0 8px var(--stage);
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0);
+    animation: starTwinkle var(--star-ms, 1.2s) ease-in-out infinite;
+    animation-delay: var(--sd, 0s);
+  }
+  @keyframes starTwinkle {
+    0%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(0.2) rotate(0deg); }
+    50% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(45deg); }
+  }
   /* 11/24 결정: 그림은 원래 색 그대로. 단계 색(--stage: 파랑·노랑·빨강)은 배지와 그림 둘레의 테두리 빛으로만 */
   .char canvas {
     display: block;
@@ -240,7 +265,9 @@
   }
   @media (prefers-reduced-motion: reduce) {
     #ghosts canvas, .char .inner, .pen { transition: none; }
-    .char.blink .inner { animation: none; opacity: 0.4; }
+    /* 동작 줄이기: 반짝이지 않고 빛만 세게 고정, 별은 안 보임 */
+    .char.sparkle canvas { animation: none; filter: drop-shadow(0 0 6px var(--stage)) drop-shadow(0 0 16px var(--stage)); }
+    .char.sparkle .star { display: none; }
   }
 </style>
 </head>
@@ -291,7 +318,13 @@
   const MIN = 60 * 1000;
   const LIFE_MS = 30 * MIN;      // 캐릭터 하나가 있는 시간
   const STAGE_MS = 10 * MIN;     // 10분마다 색·움직임이 바뀐다
-  const BLINK_MS = 10 * 1000;    // 사라지기 전 깜빡이는 시간 (진짜 시간 10초. 빠르게 보기에서도 10초)
+  // 마지막 반짝임 (11/24): 그림은 깜빡이지 않고, 둘레 빛과 작은 별이 반짝인다
+  const SPARKLE_LAST_MS = 10 * 1000; // 사라지기 전 반짝이는 시간 (진짜 시간 10초. 빠르게 보기에서도 10초)
+  const SPARKLE_MS = 500;            // 둘레 빛이 세졌다 약해졌다 하는 간격
+  const SPARKLE_STARS = 5;           // 그림 둘레 작은 별(✦) 개수
+  const SPARKLE_STAR_MS = 1200;      // 별 하나가 나타났다 사라지는 시간
+  document.documentElement.style.setProperty('--spark-ms', SPARKLE_MS + 'ms');
+  document.documentElement.style.setProperty('--star-ms', SPARKLE_STAR_MS + 'ms');
   const colorOfName = (name) => PENS.find((p) => p.name === name).color;
   const SOON_MS = 25 * MIN;      // 25~30분(남은 5분): 왼쪽 회색 칸에 세로 한 줄로 선다 (11/23 결정)
   const SOON_W = 0.20;           // 곧 차례 칸 폭 (화면 폭 대비). 칸·돌아다니는 범위·가로 줄 시작점이 모두 이 숫자를 따른다
@@ -1354,21 +1387,42 @@
         else if (before >= 0) wander(c);     // 노랑이 되면 바로 줄 근처로 걸어간다
       }
       const leftReal = (LIFE_MS - age) / clock.speed;
-      c.el.classList.toggle('blink', leftReal <= BLINK_MS);
+      setSparkle(c, leftReal <= SPARKLE_LAST_MS); // 마지막 10초: 둘레 빛·별 반짝임 (그림은 또렷하게)
     }
     if (lineChanged) layoutLine('walk');
   }
   setInterval(updateStages, 500);
 
+  // 마지막 반짝임 켜고 끄기. 별은 처음 켤 때 한 번만 만든다 (그 뒤로는 CSS 애니메이션만 돈다)
+  function setSparkle(c, on) {
+    if (on && !c.stars) addStars(c);
+    c.el.classList.toggle('sparkle', on);
+  }
+  // 그림 둘레에 별을 고르게 나눠 놓고 조금씩 흔든다. 칸(캐릭터 네모) 안쪽 가장자리라서 화면 밖으로 안 잘린다
+  function addStars(c) {
+    c.stars = true;
+    const inner = c.el.querySelector('.inner');
+    for (let i = 0; i < SPARKLE_STARS; i++) {
+      const a = -Math.PI / 2 + (i / SPARKLE_STARS) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+      const r = 0.40 + Math.random() * 0.06; // 가운데에서 칸 반지름의 40~46%
+      const s = document.createElement('span');
+      s.className = 'star';
+      s.style.setProperty('--sx', (50 + 100 * r * Math.cos(a)).toFixed(1) + '%');
+      s.style.setProperty('--sy', (50 + 100 * r * Math.sin(a)).toFixed(1) + '%');
+      s.style.setProperty('--sd', Math.round((i / SPARKLE_STARS) * SPARKLE_STAR_MS + Math.random() * 200) + 'ms');
+      inner.append(s);
+    }
+  }
+
   // 입장 처리·30분 끝: 지금 자리에서 화면 오른쪽(문 쪽) 밖으로 천천히 걸어 나가며 흐려진다.
-  // 깜빡이던 중이면 깜빡임을 멈춘다. 서버도 같은 때 지운다.
+  // 나가는 동안 둘레 빛·별이 반짝인다 (30분 끝·입장 처리 모두 같은 모습). 서버도 같은 때 지운다.
   // 제자리 움직임(기울기 등)과 번호 배지는 나가는 동안에도 보인다. 줄에 있던 자리는 남은 친구들이 당겨 채운다.
   function walkOut(c) {
     if (c.gone) return;
     c.gone = true;
     for (const t of c.timers) { clearTimeout(t); clearInterval(t); } // 더 이상 왔다갔다 하지 않는다
     c.timers = [];
-    c.el.classList.remove('blink');
+    setSparkle(c, true);
     const r = c.el.getBoundingClientRect();
     const s = stage.getBoundingClientRect();
     const x = r.left - s.left;
