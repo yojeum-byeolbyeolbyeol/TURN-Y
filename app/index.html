@@ -120,19 +120,8 @@
   }
   .check:active { filter: brightness(0.85); }
 
-  /* 두 명 동시에 그리기 (11/25): 칸을 나누는 아주 연한 선. 그리기에만 쓰고 캐릭터 움직임과는 상관없다 */
-  #splitLine {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 1px;
-    background: rgba(0, 0, 0, 0.06);
-    pointer-events: none;
-  }
-  /* 펜 꽂이 (아이패드 시연용. 전자칠판에서는 칠판이 펜 번호를 알려 주므로 없앤다).
-     칸마다 하나. 가로 위치(left)는 JS가 칸의 흰 자리 가운데로 정한다 */
-  .tray {
+  /* 펜 꽂이 (아이패드 시연용. 전자칠판에서는 칠판이 펜 번호를 알려 주므로 없앤다) */
+  #tray {
     position: absolute;
     left: 50%;
     bottom: 10px;
@@ -157,9 +146,6 @@
     transition: transform 0.15s ease;
     touch-action: none;
   }
-  /* 두 칸일 때는 꽂이가 칸의 흰 자리(아이패드에서 472px) 안에 들어가게 조금 작게 (최소 48px 지킴) */
-  body.split .tray { gap: 6px; padding: 10px 8px 8px; }
-  body.split .pen { width: 48px; height: 56px; }
   .pen .tip { width: 26px; height: 26px; border-radius: 50%; background: var(--pen); }
   .pen .no { font-size: 16px; font-weight: 800; color: #333; line-height: 1; }
   .pen[aria-pressed="true"] {
@@ -180,10 +166,7 @@
     border-radius: 50%;
     background: #555;
   }
-  /* 다른 칸이 쓰고 있는 펜 (11/25): 흐리게만 (점 없음). 누를 수 없다 */
-  .pen.taken .tip, .pen.taken .no { opacity: 0.4; }
-  .pen.taken { cursor: default; }
-  .trayNote {
+  #trayNote {
     position: absolute;
     left: 50%;
     bottom: 100px;
@@ -196,8 +179,7 @@
   /* 직원 화면: 캐릭터를 길게 누를 수 있다 */
   body.staff .char { pointer-events: auto; cursor: pointer; }
   body.staff .char.holding .bell { box-shadow: 0 0 0 4px #fff, 0 0 0 8px #c62828; }
-  /* 확인 창: 직원 화면은 화면 전체(#dialog), 칠판은 칸마다 그 칸 위에만 (다른 칸 아이는 계속 그린다) */
-  .dialog {
+  #dialog {
     position: absolute;
     inset: 0;
     background: rgba(0, 0, 0, 0.45);
@@ -206,15 +188,12 @@
     justify-content: center;
     z-index: 10;
   }
-  .dialog .box { background: #fff; border-radius: 20px; padding: 32px; text-align: center; }
-  .dialog .text { margin: 0 0 24px; font-size: 30px; font-weight: 700; }
-  .dialog .row { display: flex; gap: 16px; justify-content: center; }
-  .dialog button { min-width: 160px; height: 64px; border-radius: 16px; font-size: 22px; }
-  .dialog .no { background: #e6e6e6; }
-  .dialog .yes { background: #2e7d32; color: #fff; }
-  body.split .dialog .box { padding: 28px 24px; }
-  body.split .dialog .text { font-size: 26px; }
-  body.split .dialog button { min-width: 140px; }
+  #dialog .box { background: #fff; border-radius: 20px; padding: 32px; text-align: center; }
+  #dialogText { margin: 0 0 24px; font-size: 30px; font-weight: 700; }
+  #dialog .row { display: flex; gap: 16px; justify-content: center; }
+  #dialog button { min-width: 160px; height: 64px; border-radius: 16px; font-size: 22px; }
+  #dialogNo { background: #e6e6e6; }
+  #dialogYes { background: #2e7d32; color: #fff; }
 
   /* 직원용 정보: 문제가 있을 때, 직원 화면, 미리보기(?preview=1)에서만 작게 보인다 */
   #status {
@@ -276,22 +255,22 @@
 <body>
 
 <div id="soon"></div>
-<div id="splitLine" hidden></div>
 <div id="stage"></div>
 <div id="ghosts"></div>
 <canvas id="pad"></canvas>
 <div id="checks"></div>
-<div id="trays"></div><!-- 칸마다 펜 꽂이·안내 글·확인 창 (JS가 만든다) -->
+<div id="tray" role="toolbar" aria-label="펜 꽂이"></div>
+<div id="trayNote" hidden>펜이 모두 사용 중이에요</div>
 <div id="status" hidden></div>
 <div id="toast" hidden></div>
 <div id="previewBadge" hidden></div>
 <div id="portrait">아이패드를 가로로 돌려주세요 ↻</div>
-<div id="dialog" class="dialog" hidden>
+<div id="dialog" hidden>
   <div class="box">
-    <p class="text"></p>
+    <p id="dialogText"></p>
     <div class="row">
-      <button type="button" class="no"></button>
-      <button type="button" class="yes"></button>
+      <button type="button" id="dialogNo"></button>
+      <button type="button" id="dialogYes"></button>
     </div>
   </div>
 </div>
@@ -400,6 +379,7 @@
   if (isStaff) {
     document.body.classList.add('staff');
     $('pad').hidden = true;
+    $('tray').hidden = true;
   }
   if (isPreview && !isStaff) { $('previewBadge').textContent = '미리보기 모드 · 마우스 = 펜'; $('previewBadge').hidden = false; }
   if (urlSpeed > 1) { $('previewBadge').textContent = `빠르게 보기 ${urlSpeed}배`; $('previewBadge').hidden = false; }
@@ -408,82 +388,32 @@
   let clock = { v: Date.now(), at: Date.now(), speed: urlSpeed };
   const vnow = () => clock.v + (Date.now() - clock.at) * clock.speed;
 
-  // ===== 두 명 동시에 그리기 (11/25): 화면을 왼쪽·오른쪽 두 칸으로 나눈다 =====
-  // 칸마다 펜 꽂이가 하나씩 있고, 그 칸에 닿은 손가락·펜슬은 그 칸에서 고른 펜으로 그린다.
-  // 칸 나누기는 그리기에만 쓴다 (곧 차례 칸·캐릭터 움직임은 그대로). 주소 끝에 &split=0 이면 지금처럼 한 칸
-  const SPLIT = !isStaff && params.get('split') !== '0';
-  const SPLIT_AT = SOON_W + (1 - SOON_W) / 2; // 나누는 자리 (화면 폭 대비) = 흰 자리의 가운데 → 두 칸의 흰 자리가 같다 (0.6)
-  if (SPLIT) document.body.classList.add('split');
+  // ===== 펜 꽂이 =====
+  let currentPen = PENS[0]; // 처음에는 1번 펜
 
-  // 칸: { pen: 고른 펜, x0·x1: 칸 범위(px), tray, note, dialog, pensDown·lastPenUp: 그 칸의 펜슬 }
-  const zones = [];
-  function makeZone(firstPen) {
-    const z = { pen: firstPen, x0: 0, x1: 0, pensDown: 0, lastPenUp: 0 };
-    z.tray = document.createElement('div');
-    z.tray.className = 'tray';
-    z.tray.setAttribute('role', 'toolbar');
-    z.tray.setAttribute('aria-label', '펜 꽂이');
-    for (const p of PENS) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'pen';
-      b.dataset.no = p.no;
-      b.style.setProperty('--pen', p.color);
-      const tip = document.createElement('span');
-      tip.className = 'tip';
-      const no = document.createElement('span');
-      no.className = 'no';
-      no.textContent = p.no;
-      b.append(tip, no);
-      z.tray.append(b);
-    }
-    z.note = document.createElement('div');
-    z.note.className = 'trayNote';
-    z.note.textContent = '펜이 모두 사용 중이에요';
-    z.note.hidden = true;
-    z.dialog = $('dialog').cloneNode(true); // 그 칸 위에만 덮는 확인 창
-    z.dialog.removeAttribute('id');
-    z.dialog.hidden = true;
-    $('trays').append(z.tray, z.note, z.dialog);
-    zones.push(z);
-    return z;
+  for (const p of PENS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pen';
+    b.dataset.no = p.no;
+    b.style.setProperty('--pen', p.color);
+    b.setAttribute('aria-label', `${p.no}번 펜 (${p.name})`);
+    const tip = document.createElement('span');
+    tip.className = 'tip';
+    const no = document.createElement('span');
+    no.className = 'no';
+    no.textContent = p.no;
+    b.append(tip, no);
+    $('tray').append(b);
   }
-  if (!isStaff) {
-    makeZone(PENS[0]);                // 왼쪽 칸 (한 칸이면 화면 전체): 처음에는 1번 펜
-    if (SPLIT) makeZone(PENS[1]);     // 오른쪽 칸: 처음에는 2번 펜
-  }
-  // 창 크기에 맞춰 칸 범위와 꽂이·확인 창 자리를 정한다
-  function layoutZones() {
-    const W = window.innerWidth;
-    const splitX = Math.round(W * SPLIT_AT);
-    const soonX = Math.round(W * SOON_W);
-    zones.forEach((z, i) => {
-      z.x0 = SPLIT && i === 1 ? splitX : 0;
-      z.x1 = SPLIT && i === 0 ? splitX : W;
-      // 꽂이는 칸의 흰 자리 가운데 (왼쪽 칸은 곧 차례 칸 오른쪽부터) → 곧 차례 칸 캐릭터를 가리지 않는다
-      const white0 = SPLIT && i === 0 ? soonX : z.x0;
-      const mid = Math.round((white0 + z.x1) / 2) + 'px';
-      z.tray.style.left = mid;
-      z.note.style.left = mid;
-      z.dialog.style.left = z.x0 + 'px';
-      z.dialog.style.right = (W - z.x1) + 'px';
-    });
-    $('splitLine').hidden = !SPLIT;
-    $('splitLine').style.left = splitX + 'px';
-  }
-  function zoneAt(x) {
-    return zones.find((z) => x < z.x1) || zones[zones.length - 1];
-  }
-  layoutZones();
   // ---- 펜 돌려쓰기 (11/24 팀 결정: 펜 8자루 = 진동벨 8개. 반납된 펜을 다음 아이가 받아 쓰고 번호도 그대로) ----
   // 사용 중 = 그 펜 번호의 캐릭터가 화면에 있음. 서버가 알려 주는 목록(serverBells, 다른 화면 캐릭터 포함)에
   // 이 화면에 있는 캐릭터도 더한다 (서버가 받은 직후 다음 확인까지 0.7초 동안 빠지지 않게, 11/25)
   let serverBells = null;          // 서버가 알려 준 사용 중 펜 번호들 (poll)
   let charsReady = false;          // 캐릭터 층(chars)이 만들어진 뒤 true
   const redrawOK = new Set();      // '다시 그리기'를 누른 펜 (그 그림이 캐릭터가 될 때까지 다시 묻지 않음)
-  const converting = new Set();    // 지금 캐릭터로 바뀌는 중인 펜 (캐릭터가 나오기 전 1초쯤도 사용 중으로 친다)
   function usedBells() {
-    const used = new Set([...(serverBells || []), ...converting]);
+    const used = new Set(serverBells || []);
     if (!charsReady) return used;
     for (const c of chars.values()) {
       if (!c.gone) used.add(c.bell); // 걸어 나가기 시작하면 반납
@@ -493,67 +423,51 @@
   function isBusy(pen) {
     return usedBells().has(pen.no);
   }
-  const sheets = new Map(); // 펜 번호 → { pen, zone, strokes, idleTimer, check } (지금 그리고 있는 그림. zone = 그린 칸)
-  // 한 펜은 한 번에 한 칸에서만 (11/25): 다른 칸이 고른 펜, 또는 다른 칸에 아직 ✓ 전인 그 펜 그림이 있으면 그 칸 것
-  function takenByOther(no, zone) {
-    if (zones.some((z) => z !== zone && z.pen.no === no)) return true;
-    const s = sheets.get(no);
-    return !!s && s.zone !== zone;
-  }
-  // 캐릭터가 되면 다음 아이를 위해 그 칸에서 번호가 가장 작은 빈 펜을 골라 둔다 (빈 펜이 없으면 그대로)
-  function pickFreePen(zone, justUsed) {
+  // 캐릭터가 되면 다음 아이를 위해 번호가 가장 작은 빈 펜을 골라 둔다 (빈 펜이 없으면 그대로)
+  function pickFreePen(justUsed) {
     const used = usedBells();
     if (justUsed) used.add(justUsed);
-    const free = PENS.find((p) => !used.has(p.no) && !takenByOther(p.no, zone));
-    if (free) zone.pen = free;
+    const free = PENS.find((p) => !used.has(p.no));
+    if (free) currentPen = free;
     renderTray();
   }
   function renderTray() {
     const used = usedBells();
-    for (const z of zones) {
-      for (const b of z.tray.children) {
-        const no = Number(b.dataset.no);
-        const taken = takenByOther(no, z);
-        b.setAttribute('aria-pressed', String(no === z.pen.no));
-        b.classList.toggle('busy', used.has(no));
-        b.classList.toggle('taken', taken);
-        b.setAttribute('aria-disabled', String(taken));
-        b.setAttribute('aria-label', `${no}번 펜 (${penOf(no).name})${taken ? ', 다른 칸에서 쓰는 중' : used.has(no) ? ', 사용 중' : ''}`);
-      }
-      // 이 칸에서 새로 쓸 수 있는 펜이 하나도 없으면 꽂이 위에 알린다
-      z.note.hidden = PENS.some((p) => !used.has(p.no) && !takenByOther(p.no, z));
+    for (const b of $('tray').children) {
+      const no = Number(b.dataset.no);
+      b.setAttribute('aria-pressed', String(no === currentPen.no));
+      b.classList.toggle('busy', used.has(no));
+      b.setAttribute('aria-label', `${no}번 펜 (${penOf(no).name})${used.has(no) ? ', 사용 중' : ''}`);
     }
+    $('trayNote').hidden = isStaff || PENS.some((p) => !used.has(p.no));
   }
-  // 사용 중인 펜이면 먼저 묻는다 (그 칸 위에만). 그 그림을 다시 그리면 예전 캐릭터가 바뀌고 30분 시간은 이어서 간다
-  async function confirmRedraw(pen, zone) {
+  // 사용 중인 펜이면 먼저 묻는다. 그 그림을 다시 그리면 예전 캐릭터가 바뀌고 30분 시간은 이어서 간다
+  async function confirmRedraw(pen) {
     if (!isBusy(pen) || redrawOK.has(pen.no) || sheets.has(pen.no)) return true; // 그리던 중인 그림은 안 묻는다
-    const ok = await ask(`${pen.no}번 그림을 다시 그릴까요?`, '다시 그리기', '취소', zone.dialog);
+    const ok = await ask(`${pen.no}번 그림을 다시 그릴까요?`, '다시 그리기', '취소');
     if (ok) redrawOK.add(pen.no);
     return ok;
   }
-  // 누르는 순간 바꾼다. 펜으로 그리는 중 손바닥이 꽂이에 닿아도 펜이 바뀌지 않게 막는다 (같은 칸의 펜슬만 셈)
-  for (const z of zones) {
-    z.tray.addEventListener('pointerdown', async (e) => {
-      const b = e.target.closest('.pen');
-      if (!b) return;
-      e.preventDefault();
-      if (isPalm(kindOf(e), z) || !z.dialog.hidden) return;
-      const pen = penOf(Number(b.dataset.no));
-      if (takenByOther(pen.no, z)) return;      // 다른 칸이 쓰는 펜은 고를 수 없다
-      if (!(await confirmRedraw(pen, z))) return; // [취소]면 펜을 바꾸지 않는다
-      if (takenByOther(pen.no, z)) return;      // 묻는 사이에 다른 칸이 골랐으면 그대로
-      z.pen = pen;
-      renderTray();
-    });
-  }
+  // 누르는 순간 바꾼다. 펜으로 그리는 중 손바닥이 꽂이에 닿아도 펜이 바뀌지 않게 막는다
+  $('tray').addEventListener('pointerdown', async (e) => {
+    const b = e.target.closest('.pen');
+    if (!b) return;
+    e.preventDefault();
+    if (isPalm(kindOf(e)) || !$('dialog').hidden) return;
+    const pen = penOf(Number(b.dataset.no));
+    if (!(await confirmRedraw(pen))) return; // [취소]면 펜을 바꾸지 않는다
+    currentPen = pen;
+    renderTray();
+  });
   renderTray();
 
   // ===== 그리기: 펜마다 그림이 따로 =====
   const pad = $('pad');
   const ctx = pad.getContext('2d');
   let dpr = 1;
+  const sheets = new Map(); // 펜 번호 → { pen, strokes, idleTimer, check } (지금 그리고 있는 그림)
 
-  function sheetFor(pen, zone) {
+  function sheetFor(pen) {
     let s = sheets.get(pen.no);
     if (!s) {
       const check = document.createElement('button');
@@ -565,10 +479,10 @@
       check.style.setProperty('--ink', pen.ink);
       check.setAttribute('aria-label', `${pen.no}번 다 그렸어요`);
       $('checks').append(check);
-      s = { pen, zone, strokes: [], idleTimer: 0, check };
+      s = { pen, strokes: [], idleTimer: 0, check };
       check.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        if (isPalm(kindOf(e), s.zone)) return; // 손바닥이 ✓에 닿은 것은 무시 (그 그림 칸의 펜슬 기준)
+        if (isPalm(kindOf(e))) return; // 손바닥이 ✓에 닿은 것은 무시
         if (sheets.get(pen.no) === s && !isDrawing(s)) convertSheet(s);
       });
       sheets.set(pen.no, s);
@@ -581,7 +495,6 @@
     pad.width = Math.round(pad.clientWidth * dpr);
     pad.height = Math.round(pad.clientHeight * dpr);
     redraw();
-    layoutZones();
     for (const s of sheets.values()) if (!s.check.hidden) placeCheck(s);
   }
 
@@ -763,8 +676,10 @@
     return { canvas: out, filled };
   }
 
-  // ---- 펜·손가락 입력 (펜으로 그리는 중 손바닥 무시: 같은 칸 안에서만, 11/25) ----
-  const active = new Map(); // pointerId → { kind, stroke, rect, sheet, zone }
+  // ---- 펜·손가락 입력 (펜으로 그리는 중 손바닥 무시) ----
+  const active = new Map(); // pointerId → { kind, stroke, rect, sheet }
+  let pensDown = 0;
+  let lastPenUp = 0;
 
   function kindOf(e) {
     if (isPreview && e.pointerType === 'mouse') return 'pen';
@@ -777,10 +692,9 @@
     if (kind === 'pen') return LINE_PX * (0.4 + pressureOf(e) * 1.2); // 누르는 힘에 따라 굵기
     return LINE_PX;
   }
-  // 같은 칸에서 펜슬로 그리는 중(또는 막 뗀 뒤)이면 손가락 터치는 손바닥으로 보고 무시. 다른 칸 손가락은 그려진다
-  function isPalm(kind, zone) {
-    if (kind !== 'touch' || !zone) return false;
-    return zone.pensDown > 0 || performance.now() - zone.lastPenUp < PALM_GRACE_MS;
+  function isPalm(kind) {
+    if (kind !== 'touch') return false;
+    return pensDown > 0 || performance.now() - lastPenUp < PALM_GRACE_MS;
   }
   function isDrawing(s) {
     for (const a of active.values()) if (a.sheet === s) return true;
@@ -788,23 +702,21 @@
   }
 
   pad.addEventListener('pointerdown', (e) => {
-    const zone = zoneAt(e.clientX); // 처음 닿은 칸의 펜으로 그린다 (선이 칸 경계를 넘어가도 그 펜 그대로)
     const kind = kindOf(e);
-    if (isPalm(kind, zone)) return;
+    if (isPalm(kind)) return;
     e.preventDefault();
-    // 사용 중인 펜(빈 펜이 없어서 그대로 골라져 있음)으로 그리기 시작하면 먼저 묻는다 (11/24). 창은 그 칸 위에만
-    if (!zone.dialog.hidden) return;
-    const pen = zone.pen;
-    if (isBusy(pen) && !redrawOK.has(pen.no) && !sheets.has(pen.no)) {
-      confirmRedraw(pen, zone); // [다시 그리기]면 다음 터치부터 그려진다
+    // 사용 중인 펜(빈 펜이 없어서 그대로 골라져 있음)으로 그리기 시작하면 먼저 묻는다 (11/24)
+    if (!$('dialog').hidden) return;
+    if (isBusy(currentPen) && !redrawOK.has(currentPen.no) && !sheets.has(currentPen.no)) {
+      confirmRedraw(currentPen); // [다시 그리기]면 다음 터치부터 그려진다
       return;
     }
     if (kind === 'pen') {
-      zone.pensDown++;
-      // 같은 칸에서 펜보다 먼저 닿아 그려진 손가락(손바닥) 선은 지운다
+      pensDown++;
+      // 펜보다 먼저 닿아 그려진 손가락(손바닥) 선은 지운다
       let removed = false;
       for (const [id, a] of active) {
-        if (a.kind === 'touch' && a.zone === zone) {
+        if (a.kind === 'touch') {
           a.sheet.strokes = a.sheet.strokes.filter((st) => st !== a.stroke);
           active.delete(id);
           removed = true;
@@ -812,7 +724,7 @@
       }
       if (removed) redraw();
     }
-    const sheet = sheetFor(pen, zone);
+    const sheet = sheetFor(currentPen);
     stopWaiting(sheet); // 그 펜으로 다시 그리기 시작하면 ✓와 10초 기다리기를 멈춘다
     pad.setPointerCapture(e.pointerId);
     const rect = pad.getBoundingClientRect();
@@ -821,8 +733,7 @@
       points: [{ x: e.clientX - rect.left, y: e.clientY - rect.top, w: widthOf(kind, e) }],
     };
     sheet.strokes.push(stroke);
-    active.set(e.pointerId, { kind, stroke, rect, sheet, zone });
-    renderTray(); // 새 그림이면 다른 칸 꽂이에서 이 펜을 흐리게
+    active.set(e.pointerId, { kind, stroke, rect, sheet });
     ctx.fillStyle = stroke.color;
     ctx.beginPath();
     ctx.arc(stroke.points[0].x, stroke.points[0].y, stroke.points[0].w / 2, 0, Math.PI * 2);
@@ -845,8 +756,8 @@
     const a = active.get(e.pointerId);
     if (!a) return;
     if (a.kind === 'pen') {
-      a.zone.pensDown = Math.max(0, a.zone.pensDown - 1);
-      a.zone.lastPenUp = performance.now();
+      pensDown = Math.max(0, pensDown - 1);
+      lastPenUp = performance.now();
     }
     active.delete(e.pointerId);
     if (!isDrawing(a.sheet)) startWaiting(a.sheet);
@@ -858,8 +769,7 @@
   function placeCheck(s) {
     const b = sheetBox(s);
     const m = 12;
-    const z = s.zone; // ✓는 그 그림을 그린 칸 안에 (꽂이보다 위)
-    const x = Math.min(Math.max(b.maxX + 8, z.x0 + m), z.x1 - CHECK_SIZE - m);
+    const x = Math.min(Math.max(b.maxX + 8, m), pad.clientWidth - CHECK_SIZE - m);
     const y = Math.min(Math.max(b.maxY + 8, m), pad.clientHeight - CHECK_SIZE - TRAY_SPACE);
     s.check.style.left = Math.round(x) + 'px';
     s.check.style.top = Math.round(y) + 'px';
@@ -958,7 +868,6 @@
     $('ghosts').append(copy);
     s.check.remove();
     sheets.delete(pen.no); // 그 펜으로 다시 그리면 새 그림이 된다
-    converting.add(pen.no); // 캐릭터가 나올 때까지 다른 칸이 이 펜을 고르지 않게
     redraw();
 
     try {
@@ -1003,10 +912,8 @@
       // AI 색칠에 보낼 그림: 채우기 전 선 그림을 흰 여백 정사각형으로 (서버가 캐릭터를 받은 뒤 sendChar가 보낸다)
       if (AI_ON) c.aiInput = makeAiInput(copy, box);
       // 이 펜은 이제 사용 중. 다음 아이가 모르고 덮어쓰지 않게 가장 작은 빈 펜을 골라 둔다
-      // (두 칸이면 그 그림을 그린 칸만. 다른 칸이 고른 펜은 후보에서 뺀다)
       redrawOK.delete(pen.no);
-      converting.delete(pen.no);
-      if (s.zone.pen.no === pen.no) pickFreePen(s.zone, pen.no);
+      if (currentPen.no === pen.no) pickFreePen(pen.no);
       else renderTray();
 
       // 개발용 정보 (아이에게 보여주는 문구는 넣지 않는다)
@@ -1021,7 +928,6 @@
       console.warn('캐릭터로 바꾸지 못함:', err);
       toast('캐릭터로 바꾸지 못했어요. 다시 그려 주세요');
     } finally {
-      if (converting.delete(pen.no)) renderTray(); // 실패했으면 펜을 다시 쓸 수 있게
       copy.style.opacity = '0';
       setTimeout(() => { copy.remove(); copy.width = copy.height = 0; }, 450);
     }
@@ -1657,18 +1563,15 @@
       setStatus('입장 처리를 못 했어요. PC 서버를 확인해 주세요', true);
     }
   }
-  // 확인 창. dlg = 띄울 창 (칠판은 칸마다 따로, 직원 화면은 화면 전체 #dialog)
-  function ask(text, yesLabel, noLabel, dlg = $('dialog')) {
-    const yes = dlg.querySelector('.yes');
-    const no = dlg.querySelector('.no');
-    dlg.querySelector('.text').textContent = text;
-    yes.textContent = yesLabel;
-    no.textContent = noLabel;
-    dlg.hidden = false;
+  function ask(text, yesLabel, noLabel) {
+    $('dialogText').textContent = text;
+    $('dialogYes').textContent = yesLabel;
+    $('dialogNo').textContent = noLabel;
+    $('dialog').hidden = false;
     return new Promise((resolve) => {
-      const close = (answer) => { dlg.hidden = true; resolve(answer); };
-      yes.onclick = () => close(true);
-      no.onclick = () => close(false);
+      const close = (answer) => { $('dialog').hidden = true; resolve(answer); };
+      $('dialogYes').onclick = () => close(true);
+      $('dialogNo').onclick = () => close(false);
     });
   }
 
