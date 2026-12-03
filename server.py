@@ -9,10 +9,13 @@
   Google Gemini로 보내도 된다). 그림은 보내고 받은 뒤 바로 버린다 (다듬은 결과는 캐릭터 그림으로 메모리에만).
   키는 .env 파일의 GEMINI_API_KEY에서 읽는다 (앱 코드에는 넣지 않는다).
   칠판에서 쓰려면 칠판 코드(.env의 BOARD_CODE, 없으면 켤 때마다 새로)가 맞아야 한다.
-- 번호 = 펜 번호 (11/5 결정: 펜 하나 = 진동벨 하나). 칠판 화면이 bell에 펜 번호를 담아 보낸다.
-  같은 번호의 예전 캐릭터는 새 캐릭터로 바꾼다 (같은 펜으로 다시 그림 = 같은 아이).
+- 순번(ticket, 대기 번호, 12/3 멘토링): 펜이 처음 닿은 순간 칠판이 /api/ticket으로 받아 간다. 1, 2, 3…
+  서버를 다시 켜기 전까지 이어지고, 날짜가 바뀐 뒤 기다리는 캐릭터가 없으면 1부터 다시 시작한다.
+  줄 순서(가로 줄·곧 차례 칸, 앞으로 호출)는 순번 순서.
+- 펜 번호(bell) = 진동벨 구별용 (11/5 결정: 펜 하나 = 진동벨 하나). 칠판 화면이 bell에 펜 번호를 담아 보낸다.
+  같은 펜 번호의 예전 캐릭터는 새 캐릭터로 바꾼다 (같은 펜으로 다시 그림 = 같은 아이 → 순번도 그대로).
   번호 없이 오면 1~20 중 비어 있는 번호를 순서대로 붙인다 (예비 기능).
-- 캐릭터 하나는 30분 동안 있다 (11/5 결정). 처음 그린 시각(bornAt)부터 재고, 같은 펜으로 다시
+- 캐릭터 하나는 30분 동안 있다 (11/5 결정). 순번을 받은 시각(bornAt, 12/3)부터 재고, 같은 펜으로 다시
   그려도 시간은 이어서 간다. 30분이 지나면 서버가 지운다 (모든 화면에서 사라진다).
 - 시계는 '속도'를 곱해서 간다. 칠판 주소에 ?speed=10 을 붙여 열면 10배 빠르게 (시연용).
   속도를 바꿔도 이미 지난 시간은 그대로다.
@@ -21,7 +24,8 @@
   /                칠판 화면: 그리는 화면 = 대기 화면 (app/index.html)
   /wall            직원 화면: 보기 + 캐릭터 2초 길게 눌러 입장 처리 (app/index.html?staff=1)
 API (화면들이 쓴다)
-  POST   /api/drawings         { id?, bell?, kind, image, sentAt } → { id, bell, bornAt }
+  POST   /api/ticket           → { ticket, at } 순번 하나 받기 (at = 받은 시각, 서버 시계)
+  POST   /api/drawings         { id?, bell?, ticket?, ticketAt?, kind, image, sentAt } → { id, bell, ticket, bornAt }
                                id를 같이 보내면, 같은 id로 다시 보내도 한 번만 들어간다
   GET    /api/state?since=N    { boot, seq, vnow, speed, ids, items, gone, bells } — items는 N보다 새 그림만,
                                bells는 지금 사용 중인 펜 번호들 (캐릭터가 화면에 있는 펜),
@@ -64,7 +68,13 @@ lock = threading.Lock()
 boot = secrets.token_hex(4)          # 서버를 다시 켜면 바뀐다 → 화면들이 처음부터 다시 받는다
 seq = 0
 next_bell = 1                        # 다음에 붙일 번호 (1 → 2 → … → 20 → 1)
-drawings = {}                        # id → { id, bell, kind, image, sentAt, bornAt, seq }
+drawings = {}                        # id → { id, bell, ticket, kind, image, sentAt, bornAt, seq }
+
+# ---- 순번(대기 번호, 12/3 멘토링: 가장 중요한 기능) ----
+TICKET_MAX = 9999
+TICKET_EARLY_MAX_MS = 10 * 60 * 1000  # 순번 받은 뒤 그리는 시간은 30분에 최대 10분까지만 넣는다 (빠르게 보기에서 바로 사라지지 않게)
+next_ticket = 1
+ticket_day = time.strftime("%Y-%m-%d")  # 이 날짜의 순번. 날짜가 바뀌고 기다리는 캐릭터가 없으면 1부터
 
 # ---- 시계: 진짜 시간 × 속도. 속도를 바꾸는 순간을 기준점으로 다시 잡아서, 지난 시간이 튀지 않게 한다 ----
 speed = 1.0
@@ -99,12 +109,30 @@ def expire_old():
     """30분이 지난 캐릭터를 지운다. lock 안에서 부른다"""
     v = vnow()
     for k in [k for k, d in drawings.items() if v - d["bornAt"] >= LIFE_MS]:
-        print("  → %d번 30분이 지나 사라짐" % drawings[k]["bell"])
+        print("  → %s 30분이 지나 사라짐" % who(drawings[k]))
         del drawings[k]
         mark_gone(k, "expire")
     now = time.time() * 1000
     for k in [k for k, g in recent_gone.items() if now - g["at"] > GONE_KEEP_MS]:
         del recent_gone[k]
+
+
+def who(d):
+    """서버 창 기록용: '순번 12 (3번 펜)'"""
+    return "순번 %s (%d번 펜)" % (d.get("ticket", "?"), d["bell"])
+
+
+def take_ticket():
+    """다음 순번 하나. 날짜가 바뀌었고 기다리는 캐릭터가 없으면 1부터 다시. lock 안에서 부른다"""
+    global next_ticket, ticket_day
+    today = time.strftime("%Y-%m-%d")
+    if today != ticket_day and not drawings:
+        next_ticket = 1
+        ticket_day = today
+        print("  → 날짜가 바뀌어 순번을 1부터 다시 시작")
+    ticket = next_ticket
+    next_ticket = next_ticket % TICKET_MAX + 1
+    return ticket
 
 
 def take_bell():
@@ -378,6 +406,12 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/drawings":
             return self.api_add()
+        if path == "/api/ticket":
+            # 순번 하나 (펜이 새 그림에 처음 닿은 순간 칠판이 받아 간다, 12/3)
+            with lock:
+                ticket = take_ticket()
+                at = vnow()
+            return self.send_json({"ticket": ticket, "at": at})
         if path == "/api/colorize":
             return self.api_colorize()
         if path.startswith("/api/drawings/") and path.endswith("/image"):
@@ -406,12 +440,18 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_error_json(HTTPStatus.NOT_FOUND, "없는 주소")
 
     def api_add(self):
-        global seq
+        global seq, next_ticket
         data = self.read_json()
         if not isinstance(data, dict):
             return self.send_error_json(HTTPStatus.BAD_REQUEST, "그림 데이터를 읽을 수 없음 (4MB 이하)")
         client_id = data.get("id")
         bell = data.get("bell")
+        ticket = data.get("ticket")
+        ticket_at = data.get("ticketAt")
+        if not (isinstance(ticket, int) and not isinstance(ticket, bool) and 1 <= ticket <= TICKET_MAX):
+            ticket = None
+        if isinstance(ticket_at, bool) or not isinstance(ticket_at, (int, float)):
+            ticket_at = None
         kind = data.get("kind")
         image = data.get("image")
         sent_at = data.get("sentAt")
@@ -432,30 +472,42 @@ class Handler(SimpleHTTPRequestHandler):
             # 같은 id로 다시 온 것(앱이 응답을 못 받아 다시 보냄)이면 한 번만 넣는다
             if client_id and client_id in drawings:
                 same = drawings[client_id]
-                return self.send_json({"id": same["id"], "bell": same["bell"], "bornAt": same["bornAt"]})
-            born_at = vnow()
+                return self.send_json({"id": same["id"], "bell": same["bell"], "ticket": same["ticket"],
+                                       "bornAt": same["bornAt"]})
+            now = vnow()
+            # 30분은 순번을 받은 시각부터 (12/3). 그리는 시간은 최대 10분까지만 넣고, 앞날은 안 받는다
+            born_at = now if ticket_at is None else min(now, max(ticket_at, now - TICKET_EARLY_MAX_MS))
             colorize_count = 0
+            old_ticket = None
             if bell is None:
                 bell = take_bell()  # 번호 없이 온 경우만 (예비)
                 if bell is None:
                     return self.send_error_json(HTTPStatus.CONFLICT, "대기 인원이 가득 찼어요 (%d명)" % BELL_MAX)
             else:
                 # 펜 번호: 같은 번호(같은 펜 = 같은 아이)의 예전 캐릭터는 지우고, 30분 시간과
-                # AI 색칠 횟수(펜당 COLORIZE_PER_PEN번)는 이어서 간다
+                # AI 색칠 횟수(펜당 COLORIZE_PER_PEN번)는 이어서 간다. 순번도 예전 것 그대로 (12/3)
                 for old in [k for k, d in drawings.items() if d["bell"] == bell]:
                     born_at = min(born_at, drawings[old]["bornAt"])
                     colorize_count = max(colorize_count, drawings[old].get("colorizeCount", 0))
+                    old_ticket = drawings[old].get("ticket")
                     del drawings[old]
                     mark_gone(old, "replace")
+            if old_ticket is not None:
+                ticket = old_ticket
+            elif ticket is None:
+                ticket = take_ticket()  # 순번 없이 온 경우 (칠판이 순번을 못 받았을 때)
+            elif ticket >= next_ticket:
+                next_ticket = ticket % TICKET_MAX + 1  # 서버를 다시 켠 뒤 칠판이 예전 순번을 보내면 다음 번호를 그 뒤로
             seq += 1
             new_id = client_id or secrets.token_hex(8)
             drawings[new_id] = {
-                "id": new_id, "bell": bell, "kind": kind, "image": image,
+                "id": new_id, "bell": bell, "ticket": ticket, "kind": kind, "image": image,
                 "sentAt": sent_at, "bornAt": born_at, "seq": seq, "rev": 0, "colorizeCount": colorize_count,
             }
             count = len(drawings)
-        print("  → %d번 캐릭터 받음 (%s, %dKB) · 지금 %d명 대기" % (bell, kind, len(image) // 1024, count))
-        self.send_json({"id": new_id, "bell": bell, "bornAt": born_at})
+            name = who(drawings[new_id])
+        print("  → %s 캐릭터 받음 (%s, %dKB) · 지금 %d명 대기" % (name, kind, len(image) // 1024, count))
+        self.send_json({"id": new_id, "bell": bell, "ticket": ticket, "bornAt": born_at})
 
     def is_local(self):
         return self.client_address[0] in ("127.0.0.1", "::1")
@@ -534,8 +586,8 @@ class Handler(SimpleHTTPRequestHandler):
             d["rev"] = d.get("rev", 0) + 1
             d["colorized"] = True
             d["seq"] = seq                   # 화면들이 '새로 바뀐 것'으로 받아 간다
-            bell, rev = d["bell"], d["rev"]
-        print("  → %d번 캐릭터 그림을 AI 색칠 그림으로 바꿈 (%dKB)" % (bell, len(image) // 1024))
+            name, rev = who(d), d["rev"]
+        print("  → %s 캐릭터 그림을 AI 색칠 그림으로 바꿈 (%dKB)" % (name, len(image) // 1024))
         self.send_json({"id": drawing_id, "rev": rev})
 
     # ---- DELETE ----
@@ -550,7 +602,7 @@ class Handler(SimpleHTTPRequestHandler):
                 mark_gone(target, "enter")  # 입장: 화면들에서 오른쪽으로 걸어 나간다
             count = len(drawings)
         if gone:
-            print("  → %d번 입장 처리(삭제) · 지금 %d명 대기" % (gone["bell"], count))
+            print("  → %s 입장 처리(삭제) · 지금 %d명 대기" % (who(gone), count))
         self.send_json({"ok": True})
 
 
@@ -612,6 +664,7 @@ def main():
     print(" 시연용 빠르게 보기(10배, 30분 → 3분):  칠판 주소 끝에 /?speed=10")
     print(" 처음 켤 때 'Windows 방화벽' 창이 뜨면 [허용]을 눌러 주세요.")
     print(" 그림은 메모리에만 있어요. 이 창을 닫으면 모두 사라져요.")
+    print(" 순번은 1부터 시작해요. 서버를 다시 켜거나, 날짜가 바뀐 뒤 기다리는 아이가 없으면 1부터 다시.")
     print(" AI 색칠: Gemini 키 %s · 칠판 코드 %s (%s) · 한도 1분 %d장, 하루 %d장, 펜당 %d번"
           % ("있음" if read_env_key() else "없음 - .env에 넣어 주세요", BOARD_CODE,
              ".env에 고정" if BOARD_CODE_FIXED else "켤 때마다 바뀜. 고정하려면 .env에 BOARD_CODE=숫자",
