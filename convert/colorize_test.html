@@ -82,10 +82,7 @@
   </div>
 </div>
 
-<!-- 그림 이름(예: cat)은 그림 인식으로 정한다. 인터넷이 없으면 인식만 건너뛰고 직접 적으면 된다 -->
-<script>window.ml5LoadFailed = false;</script>
-<script src="https://unpkg.com/ml5@1.4.0/dist/ml5.js" onerror="window.ml5LoadFailed = true"></script>
-<script src="recognize.js"></script>
+<!-- 그림 이름(예: cat)은 직접 적는다 (그림 인식은 12/5에 없앰). 비워 두면 AI가 스스로 알아보고 칠한다 -->
 <script>
   const SEND_MAX = 1024;        // 보내는 정사각형 그림의 최대 크기(px). Gemini 결과도 1024px이라 그 이상은 필요 없다
   const CLIENT_WAIT_MS = 20000; // 서버는 15초에서 멈춘다. 화면은 넉넉히 20초까지 기다린다
@@ -134,16 +131,6 @@
     });
   }
 
-  async function guessLabel(canvas) {
-    if (window.ml5LoadFailed || typeof Recognizer === 'undefined') return '';
-    try {
-      const r = await Promise.race([Recognizer.recognize(canvas), new Promise((res) => setTimeout(() => res(null), 8000))]);
-      return r && r.top.length ? r.top[0].label.replace(/_/g, ' ') : '';
-    } catch (err) {
-      return '';
-    }
-  }
-
   $('pick').addEventListener('change', async () => {
     const file = $('pick').files[0];
     if (!file) return;
@@ -156,13 +143,7 @@
       square = toWhiteSquare(img);
       $('origBox').replaceChildren(square);
       $('go').disabled = busy;
-      setStatus(`${file.name} (${img.naturalWidth}×${img.naturalHeight} → ${square.width}×${square.height}) · 그림 이름 알아보는 중…`);
-      $('label').value = '';
-      const label = await guessLabel(square);
-      if (!$('label').value) $('label').value = label;
-      setStatus(label
-        ? `그림 이름: ${label} (틀리면 고쳐 주세요). [색칠하기]를 누르세요`
-        : '그림 이름을 못 알아봤어요. 직접 적고(예: cat) [색칠하기]를 누르세요');
+      setStatus(`${file.name} (${img.naturalWidth}×${img.naturalHeight} → ${square.width}×${square.height}) · 그림 이름을 적거나(예: cat) 비워 두고 [색칠하기]를 누르세요`);
     } catch (err) {
       square = null;
       $('go').disabled = true;

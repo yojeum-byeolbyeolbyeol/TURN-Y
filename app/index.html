@@ -280,9 +280,6 @@
 
 <script src="../convert/character.js"></script>
 <script src="../convert/motion.js"></script>
-<!-- 그림 인식: ml5는 커서(수 MB) 화면이 먼저 뜨도록 defer로 나중에 받는다. 버전 고정 -->
-<script src="https://unpkg.com/ml5@1.4.0/dist/ml5.js" defer></script>
-<script src="../convert/recognize.js" defer></script>
 <script>
   // ===== 펜 = 진동벨 (11/5 결정). 펜 번호가 곧 캐릭터 번호 =====
   // 색은 그리기 팔레트 색. ink = 펜 색 위에 쓰는 글자 색
@@ -333,7 +330,7 @@
   const IDLE_MS = 10000;         // 그 펜으로 마지막 선을 그은 뒤 이만큼 안 그리면 자동으로 캐릭터로
   const CHECK_SIZE = 72;         // ✓ 버튼 크기(px)
   const TRAY_SPACE = 100;        // ✓가 펜 꽂이와 겹치지 않게 화면 아래에 비워 둘 높이
-  const RECOGNIZE_WAIT_MS = 5000; // 그림 인식이 이보다 오래 걸리면 기다리지 않고 기타로
+  const MOTION_KIND = '기타';    // 제자리 움직임 한 가지: 좌우로 살짝 기울기 (convert/motion.js, 12/5 그림 인식 없앰)
   const HOLD_MS = 2000;          // 직원 화면: 캐릭터를 이만큼 길게 누르면 입장 처리 확인 창
 
   // 캐릭터 움직임 (11/3 결정과 같은 숫자)
@@ -375,6 +372,9 @@
   // ===== AI 색칠 (11/24): 캐릭터는 바로 나오고, 서버가 Gemini로 색칠한 그림이 오면 바꿔 끼운다 =====
   // 칠판 화면에서만 보낸다 (직원 화면은 바뀐 그림을 받기만). 서버 없이 열면 하지 않는다
   const AI_ON = SERVER_ON && !isStaff;
+  // AI 색칠 켜기/끄기: 직원 화면 주소 &ai=on / &ai=off 로 바꾸고 서버가 기억한다 (12/5). 서버 답을 받기 전에는 꺼진 것으로 본다
+  const urlAi = params.get('ai') === 'on' ? true : params.get('ai') === 'off' ? false : null;
+  let serverAi = false;
   const BOARD_CODE = params.get('code') || ''; // 칠판 코드 (서버 창에 나온 칠판 주소에 붙어 있다)
   const AI_WAIT_MS = 20000;   // 서버는 15초에 끊는다. 화면은 넉넉히 20초
   const AI_INPUT_MAX = 1024;  // 보내는 정사각형 그림 최대 크기(px). Gemini 결과도 1024px
@@ -828,37 +828,7 @@
   }
 
   // ===== 그림 → 캐릭터 =====
-  document.addEventListener('DOMContentLoaded', () => { if (!isStaff) preloadRecognizer(); });
-
-  // 미리 불러오기가 이미 실패했으면 5초를 기다리지 않고 바로 기타로 간다 (3초 목표 지키기)
-  let recognizerFailed = '';
-  function preloadRecognizer() {
-    if (typeof Recognizer === 'undefined') { recognizerFailed = 'no-library'; return; }
-    Recognizer.load().then(
-      () => { recognizerFailed = ''; },
-      (err) => { recognizerFailed = (err && err.code) || 'model'; }
-    );
-  }
-
-  async function recognizeOrNull(drawing) {
-    if (typeof Recognizer === 'undefined') return null;
-    if (recognizerFailed && !Recognizer.isReady()) {
-      preloadRecognizer(); // 다음 그림 때는 될 수 있게 뒤에서 다시 시도만 한다
-      return null;
-    }
-    let timer = 0;
-    const timeout = new Promise((resolve) => {
-      timer = setTimeout(() => { recognizerFailed = recognizerFailed || 'wait'; resolve(null); }, RECOGNIZE_WAIT_MS);
-    });
-    try {
-      return await Promise.race([Recognizer.recognize(drawing), timeout]);
-    } catch (err) {
-      recognizerFailed = (err && err.code) || 'model';
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  // 그림 인식(DoodleNet)은 12/5에 없앴다: 인터넷 없이도 다 동작하게. 움직임은 한 가지(MOTION_KIND)
 
   function blobToCanvas(blob) {
     return new Promise((resolve, reject) => {
@@ -912,9 +882,7 @@
     redraw();
 
     try {
-      // 그림 인식(convert/recognize.js)에는 채우기 전 선 그림을 넣고,
-      // 캐릭터 변환(convert/character.js)에는 안쪽을 채운 그림을 넣는다 (11/23)
-      const recognizing = recognizeOrNull(copy);
+      // 캐릭터 변환(convert/character.js)에는 안쪽을 채운 그림을 넣는다 (11/23). AI 색칠에는 채우기 전 선 그림
       const fillStart = performance.now();
       let fill = null;
       try {
@@ -923,9 +891,9 @@
         console.warn('안쪽 채우기 실패, 선 그림 그대로 씀:', err);
       }
       const fillMs = performance.now() - fillStart;
-      const [character, recognition, tk] = await Promise.all([makeCharacter(fill ? fill.canvas : copy), recognizing, s.ticketP]);
+      const [character, tk] = await Promise.all([makeCharacter(fill ? fill.canvas : copy), s.ticketP]);
       if (fill) fill.canvas.width = fill.canvas.height = 0; // 메모리 돌려주기
-      const kind = recognition ? recognition.group : '기타'; // 동물 / 식물 / 기타
+      const kind = MOTION_KIND;
       const charCanvas = await blobToCanvas(character.image);
       const frames = Motion.makeFrames(charCanvas, kind, FRAME_MAX); // convert/motion.js
 
@@ -956,17 +924,14 @@
       c.sentAt = Date.now();
       charCanvas.width = charCanvas.height = 0;
       // AI 색칠에 보낼 그림: 채우기 전 선 그림을 흰 여백 정사각형으로 (서버가 캐릭터를 받은 뒤 sendChar가 보낸다)
-      if (AI_ON) c.aiInput = makeAiInput(copy, box);
+      if (AI_ON && serverAi) c.aiInput = makeAiInput(copy, box); // AI 색칠이 꺼져 있으면 만들지도 않는다
       // 이 펜은 이제 사용 중. 다음 아이가 모르고 덮어쓰지 않게 가장 작은 빈 펜을 골라 둔다
       redrawOK.delete(pen.no);
       if (currentPen.no === pen.no) pickFreePen(pen.no);
       else renderTray();
 
       // 개발용 정보 (아이에게 보여주는 문구는 넣지 않는다)
-      const seen = recognition
-        ? `${recognition.top.slice(0, 3).map((t) => t.label).join(', ')} (${(recognition.score * 100).toFixed(0)}%)`
-        : `못 함${recognizerFailed ? ` (${recognizerFailed})` : ''}`;
-      lastInfo = `${pen.no}번: 움직임 ${kind} · 인식 ${seen} · 채우기 ${(fillMs / 1000).toFixed(2)}초 · 그림→캐릭터 ${((performance.now() - start) / 1000).toFixed(2)}초`;
+      lastInfo = `순번 ${c.ticket} (${pen.no}번 펜) · 채우기 ${(fillMs / 1000).toFixed(2)}초 · 그림→캐릭터 ${((performance.now() - start) / 1000).toFixed(2)}초`;
       renderStatus();
 
       sendChar(c);
@@ -1077,7 +1042,7 @@
   // 서버에 색칠을 부탁하고, 오면 다듬어서 바꿔 끼운 뒤 서버에도 알린다 (직원 화면도 바뀌게).
   // 15초가 넘거나 실패하면 앱이 채운 그림을 그대로 쓴다. 그사이 캐릭터가 바뀌었으면(같은 펜으로 다시 그림 등) 버린다
   async function requestColorize(c) {
-    if (!AI_ON || !c.aiInput || c.aiAsked) return;
+    if (!AI_ON || !serverAi || !c.aiInput || c.aiAsked) return; // 꺼져 있으면 Google에 아무것도 안 보냄
     c.aiAsked = true;
     const image = c.aiInput;
     c.aiInput = null;
@@ -1488,7 +1453,7 @@
       stage: -1,          // 아직 단계 전 (곧 updateStages가 정한다)
       prevFrames: null,   // AI 색칠 그림으로 바꾸는 중이면 예전 장면들
       swapStart: 0,
-      kind: opts.kind || '기타',
+      kind: MOTION_KIND,
       rev: opts.rev || 0, // 서버의 그림 번호 (AI 색칠 그림으로 바뀌면 올라간다)
       spot: { fx: 0.5, fy: 0.5 },
       lineIndex: 0,
@@ -1584,7 +1549,7 @@
       src.width = img.naturalWidth;
       src.height = img.naturalHeight;
       src.getContext('2d').drawImage(img, 0, 0);
-      const kind = Motion.KINDS.includes(item.kind) ? item.kind : '기타';
+      const kind = MOTION_KIND; // 움직임은 한 가지 (예전 서버가 다른 종류를 보내도)
       const frames = Motion.makeFrames(src, kind, FRAME_MAX);
       src.width = src.height = 0;
       createChar({ id: item.id, bell: item.bell, ticket: item.ticket, frames, bornAt: Number(item.bornAt) || vnow(), kind, rev: item.rev || 0 });
@@ -1689,6 +1654,7 @@
       boot = st.boot;
       knownIds = new Set(st.ids);
       if (Array.isArray(st.bells)) serverBells = st.bells; // 사용 중인 펜 (다른 화면에서 그린 캐릭터도)
+      serverAi = st.ai === true;                           // AI 색칠 켜짐/꺼짐 (서버가 정함)
       const gone = st.gone || {};
       for (const c of [...chars.values()]) {
         if (c.localOnly || c.gone || knownIds.has(c.id)) continue;
@@ -1731,6 +1697,7 @@
     if (SERVER_ON) parts.push(connected ? `PC 서버 연결됨 · ${chars.size}명 대기` : 'PC 서버에 연결하는 중…');
     else parts.push(`혼자 동작 (서버 없이 열림) · ${chars.size}명`);
     if (clock.speed > 1) parts.push(`빠르게 보기 ${clock.speed}배`);
+    if (SERVER_ON && connected && (isStaff || showDev)) parts.push(serverAi ? 'AI 색칠 켜짐' : 'AI 색칠 꺼짐');
     if (showDev && lastInfo) parts.push(lastInfo);
     setStatus(parts.join(' · '), false);
   }
@@ -1756,11 +1723,13 @@
   renderStatus();
   if (SERVER_ON) {
     // 칠판 화면이 시계 속도를 정한다 (?speed=10 이면 10배, 없으면 보통 속도). 직원 화면은 따라만 간다
-    const ready = isStaff ? Promise.resolve()
+    // AI 색칠 켜기/끄기는 직원 화면 주소에서만 바꾼다 (&ai=on / &ai=off). 서버가 기억해서 모든 화면에 적용
+    const setting = isStaff ? (urlAi === null ? null : { ai: urlAi }) : { speed: urlSpeed };
+    const ready = !setting ? Promise.resolve()
       : fetch('/api/settings', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ speed: urlSpeed }),
+          body: JSON.stringify(setting),
         }).catch(() => {});
     ready.then(poll);
   }
