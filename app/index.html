@@ -375,6 +375,7 @@
   // AI 색칠 켜기/끄기: 직원 화면 주소 &ai=on / &ai=off 로 바꾸고 서버가 기억한다 (12/5). 서버 답을 받기 전에는 꺼진 것으로 본다
   const urlAi = params.get('ai') === 'on' ? true : params.get('ai') === 'off' ? false : null;
   let serverAi = false;
+  let aiSettingError = ''; // 직원 화면에서 AI 켜기/끄기가 막혔을 때 그 이유
   const BOARD_CODE = params.get('code') || ''; // 칠판 코드 (서버 창에 나온 칠판 주소에 붙어 있다)
   const AI_WAIT_MS = 20000;   // 서버는 15초에 끊는다. 화면은 넉넉히 20초
   const AI_INPUT_MAX = 1024;  // 보내는 정사각형 그림 최대 크기(px). Gemini 결과도 1024px
@@ -1699,7 +1700,8 @@
     if (clock.speed > 1) parts.push(`빠르게 보기 ${clock.speed}배`);
     if (SERVER_ON && connected && (isStaff || showDev)) parts.push(serverAi ? 'AI 색칠 켜짐' : 'AI 색칠 꺼짐');
     if (showDev && lastInfo) parts.push(lastInfo);
-    setStatus(parts.join(' · '), false);
+    if (aiSettingError) parts.push(aiSettingError); // AI 켜기/끄기가 막힌 이유 (계속 보여 줌)
+    setStatus(parts.join(' · '), !!aiSettingError);
   }
 
   let toastTimer = 0;
@@ -1724,12 +1726,18 @@
   if (SERVER_ON) {
     // 칠판 화면이 시계 속도를 정한다 (?speed=10 이면 10배, 없으면 보통 속도). 직원 화면은 따라만 간다
     // AI 색칠 켜기/끄기는 직원 화면 주소에서만 바꾼다 (&ai=on / &ai=off). 서버가 기억해서 모든 화면에 적용
-    const setting = isStaff ? (urlAi === null ? null : { ai: urlAi }) : { speed: urlSpeed };
+    // 이 PC이거나 칠판 코드(&code=)가 맞을 때만 바뀐다 (12/6). 막히면 이유를 안내 글에 남긴다
+    const setting = isStaff ? (urlAi === null ? null : { ai: urlAi, code: BOARD_CODE }) : { speed: urlSpeed };
     const ready = !setting ? Promise.resolve()
       : fetch('/api/settings', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(setting),
+        }).then(async (res) => {
+          if (res.ok || !('ai' in setting)) return;
+          const data = await res.json().catch(() => null);
+          aiSettingError = (data && data.error) || `AI 색칠을 바꾸지 못했어요 (HTTP ${res.status})`;
+          renderStatus();
         }).catch(() => {});
     ready.then(poll);
   }

@@ -10,7 +10,7 @@
   키는 .env 파일의 GEMINI_API_KEY에서 읽는다 (앱 코드에는 넣지 않는다).
   칠판에서 쓰려면 칠판 코드(.env의 BOARD_CODE, 없으면 켤 때마다 새로)가 맞아야 한다.
   보내는 것은 정해진 문장 + 선 그림(PNG)뿐이다. 순번·펜 번호·id는 보내지 않는다.
-  AI 색칠은 켜고 끌 수 있다 (12/5): 직원 화면 /wall?ai=off · /wall?ai=on. 꺼져 있으면 아무것도 보내지 않는다.
+  AI 색칠은 켜고 끌 수 있다 (12/5): 직원 화면 /wall?ai=off · /wall?ai=on (이 PC이거나 &code=칠판코드, 12/6). 꺼져 있으면 아무것도 보내지 않는다.
 - 그림 인식(DoodleNet)은 12/5에 없앴다. 인터넷이 없어도 AI 색칠 말고는 다 동작한다.
 - 순번(ticket, 대기 번호, 12/3 멘토링): 펜이 처음 닿은 순간 칠판이 /api/ticket으로 받아 간다. 1, 2, 3…
   서버를 다시 켜기 전까지 이어지고, 날짜가 바뀐 뒤 기다리는 캐릭터가 없으면 1부터 다시 시작한다.
@@ -35,7 +35,7 @@ API (화면들이 쓴다)
                                gone은 최근 30초 동안 사라진 캐릭터와 이유 { id: "enter"|"expire"|"replace"|"clear" }
   DELETE /api/drawings/<id>    입장 처리(삭제)
   POST   /api/clear            { code? } 전부 삭제 — 이 PC이거나 칠판 코드가 맞을 때만
-  POST   /api/settings         { speed } — 시계 속도 (1~120배) / { ai: true|false } — AI 색칠 켜기/끄기
+  POST   /api/settings         { speed } — 시계 속도 (1~120배) / { ai: true|false, code? } — AI 색칠 켜기/끄기 (이 PC이거나 칠판 코드)
   POST   /api/colorize         { id, code, image: PNG, label? } → { image, ms, model, text } — AI 색칠
                                칠판 코드 + 그림당 한 번 + 1분·하루 한도. 이 PC의 시험 페이지는 code·id 없이도 됨
   POST   /api/drawings/<id>/image  { code, image } — AI 색칠 그림으로 바꿈 (rev가 올라가서 다른 화면도 바뀜)
@@ -444,6 +444,11 @@ class Handler(SimpleHTTPRequestHandler):
                 # AI 색칠 켜기/끄기 (직원 화면 /wall?ai=on · /wall?ai=off, 12/5). 서버를 끄기 전까지 기억한다
                 if not isinstance(data["ai"], bool):
                     return self.send_error_json(HTTPStatus.BAD_REQUEST, "ai는 true/false")
+                # 같은 와이파이의 아무나 켜고 끄지 못하게: 이 PC이거나 칠판 코드가 맞을 때만 (12/6)
+                if not self.code_ok(data):
+                    print("  → AI 색칠 켜기/끄기 막음 (칠판 코드가 맞지 않음)")
+                    return self.send_error_json(
+                        HTTPStatus.FORBIDDEN, "AI 색칠을 바꾸지 못했어요: 칠판 코드가 맞지 않아요 (/wall?ai=off&code=칠판코드)")
                 with lock:
                     changed = data["ai"] != ai_enabled
                     ai_enabled = data["ai"]
@@ -547,7 +552,7 @@ class Handler(SimpleHTTPRequestHandler):
         data = self.read_json()
         if not ai_enabled:
             # 꺼져 있으면 Google에 아무것도 보내지 않는다 (시험 페이지도 마찬가지, 12/5)
-            return self.send_error_json(HTTPStatus.FORBIDDEN, "AI 색칠이 꺼져 있어요 (직원 화면 /wall?ai=on 으로 켜요)")
+            return self.send_error_json(HTTPStatus.FORBIDDEN, "AI 색칠이 꺼져 있어요 (직원 화면 /wall?ai=on&code=칠판코드 로 켜요)")
         if not isinstance(data, dict):
             return self.send_error_json(HTTPStatus.BAD_REQUEST, "그림 데이터를 읽을 수 없음 (4MB 이하)")
         if not self.code_ok(data):
@@ -690,7 +695,8 @@ def main():
     print(" 처음 켤 때 'Windows 방화벽' 창이 뜨면 [허용]을 눌러 주세요.")
     print(" 그림은 메모리에만 있어요. 이 창을 닫으면 모두 사라져요.")
     print(" 순번은 1부터 시작해요. 서버를 다시 켜거나, 날짜가 바뀐 뒤 기다리는 아이가 없으면 1부터 다시.")
-    print(" AI 색칠: %s (끄기: 직원 화면 /wall?ai=off, 켜기: /wall?ai=on)" % ai_state())
+    print(" AI 색칠: %s (끄기: 직원 화면 /wall?ai=off&code=%s, 켜기: /wall?ai=on&code=%s, 이 PC에서는 코드 없이도 됨)"
+          % (ai_state(), BOARD_CODE, BOARD_CODE))
     print("   Gemini 키 %s · 칠판 코드 %s (%s) · 한도 1분 %d장, 하루 %d장, 펜당 %d번"
           % ("있음" if read_env_key() else "없음 - .env에 넣어 주세요", BOARD_CODE,
              ".env에 고정" if BOARD_CODE_FIXED else "켤 때마다 바뀜. 고정하려면 .env에 BOARD_CODE=숫자",
