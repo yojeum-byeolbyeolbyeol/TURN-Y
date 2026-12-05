@@ -395,7 +395,8 @@
   const vnow = () => clock.v + (Date.now() - clock.at) * clock.speed;
 
   // ===== 펜 꽂이 =====
-  let currentPen = PENS[0]; // 처음에는 1번 펜
+  let currentPen = PENS[0]; // 서버 답을 받기 전 잠깐만 1번. 첫 답이 오면 가장 작은 빈 펜으로 (12/6, firstPenPicked)
+  let firstPenPicked = false; // 칠판을 연 뒤 빈 펜을 한 번 골랐거나, 아이가 먼저 펜을 고름/그리기 시작함
 
   for (const p of PENS) {
     const b = document.createElement('button');
@@ -462,6 +463,7 @@
     if (isPalm(kindOf(e)) || !$('dialog').hidden) return;
     const pen = penOf(Number(b.dataset.no));
     if (!(await confirmRedraw(pen))) return; // [취소]면 펜을 바꾸지 않는다
+    firstPenPicked = true; // 아이가 고른 펜은 자동으로 바꾸지 않는다
     currentPen = pen;
     renderTray();
   });
@@ -1656,6 +1658,11 @@
       knownIds = new Set(st.ids);
       if (Array.isArray(st.bells)) serverBells = st.bells; // 사용 중인 펜 (다른 화면에서 그린 캐릭터도)
       serverAi = st.ai === true;                           // AI 색칠 켜짐/꺼짐 (서버가 정함)
+      if (!firstPenPicked && !isStaff) {
+        // 칠판을 열 때 1번 대신 가장 작은 빈 펜 (12/6). 이미 그리기 시작한 그림이 있으면 그대로 둔다
+        firstPenPicked = true;
+        if (!sheets.size) pickFreePen();
+      }
       const gone = st.gone || {};
       for (const c of [...chars.values()]) {
         if (c.localOnly || c.gone || knownIds.has(c.id)) continue;
