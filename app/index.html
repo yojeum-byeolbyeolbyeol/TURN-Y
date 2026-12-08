@@ -43,10 +43,14 @@
     left: 0;
     top: 0;
     bottom: 0;
-    width: var(--soon-w, 20%);
+    width: calc((100% - var(--panel-w)) * var(--soon-k, 0.2)); /* 캐릭터 화면 폭의 SOON_W (직원 화면은 목록만큼 좁다) */
     background: #eeeeee;
     pointer-events: none;
   }
+  /* 직원 화면 (12/8): 오른쪽에 순번 목록. 캐릭터 화면은 그만큼 좁아진다 */
+  :root { --panel-w: 0px; }
+  body.staff { --panel-w: 360px; }
+  body.staff #stage { right: var(--panel-w); }
   #ghosts canvas {
     position: absolute;
     inset: 0;
@@ -68,6 +72,9 @@
   .char .inner { position: absolute; inset: 0; transition: opacity 0.4s ease; }
   .char.new .inner { opacity: 0; }  /* 나타날 때 스르르 */
   .char.leaving .inner { opacity: 0; transition: opacity 3s ease-in; } /* 입장·30분 끝: 걸어 나가며 점점 흐려짐 */
+  /* 호출 (12/8): 진동벨 대신 그림이 좌우로 빠르게 흔들린다 (걸어가는 동안에도, 문 쪽에 서 있는 동안에도) */
+  @keyframes buzz { from { translate: -5px 0; } to { translate: 5px 0; } }
+  .char.called .inner { animation: buzz 0.08s linear infinite alternate; }
   /* 12/8 멘토링: 단계 색·둘레 빛·마지막 반짝임은 없앴다. 기다린 시간은 크기(작게 → 보통 → 크게)로만 보인다 */
   .char canvas {
     display: block;
@@ -240,6 +247,74 @@
   }
   @media (prefers-reduced-motion: reduce) {
     #ghosts canvas, .char .inner, .pen { transition: none; }
+    .char.called .inner { animation-duration: 0.4s; } /* 동작 줄이기: 천천히 흔들기 */
+  }
+
+  /* ===== 직원 화면 오른쪽: 설정칸 + 순번 목록 (12/8) ===== */
+  #staffPanel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--panel-w);
+    box-sizing: border-box;
+    padding: 12px;
+    background: #f7f7f7;
+    border-left: 1px solid #ddd;
+    overflow-y: auto;
+    touch-action: pan-y;             /* 목록은 위아래로 밀 수 있다 */
+    z-index: 5;
+    font-size: 16px;
+  }
+  #staffPanel h2 { font-size: 16px; margin: 4px 0 8px; color: #555; }
+  #staffPanel .box { background: #fff; border-radius: 12px; padding: 10px; margin-bottom: 12px; }
+  #staffPanel .line { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
+  #staffPanel button { min-height: 48px; min-width: 64px; padding: 0 12px; border-radius: 12px; font-size: 17px; font-weight: 700; }
+  #staffPanel input {
+    -webkit-user-select: text;
+    user-select: text;
+    height: 44px;
+    width: 110px;
+    font: inherit;
+    font-size: 18px;
+    padding: 0 10px;
+    border: 1px solid #bbb;
+    border-radius: 10px;
+  }
+  #aiToggle { background: #1e88e5; color: #fff; }
+  #staffPanel .notyet { background: #e0e0e0; color: #8a8a8a; cursor: default; font-weight: 400; }
+  #staffPanel .notyet small { display: block; font-size: 12px; }
+  #staffError { color: #c62828; font-weight: 700; margin: 0 0 10px; }
+  #queueList { list-style: none; margin: 0; padding: 0; }
+  #queueList li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #fff;
+    border-radius: 12px;
+    padding: 8px;
+    margin-bottom: 8px;
+  }
+  #queueList li.called { outline: 3px solid #c62828; }
+  #queueList canvas { width: 48px; height: 48px; flex: none; }
+  #queueList .info { flex: 1; min-width: 0; }
+  #queueList .tno { font-size: 24px; font-weight: 900; }
+  #queueList .pendot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; }
+  #queueList .sub { font-size: 14px; color: #666; }
+  #queueList .calling { color: #c62828; font-weight: 700; font-size: 14px; }
+  #queueList .call { background: #ffb300; }
+  #queueList .uncall { background: #e6e6e6; }
+  #queueList .enter { background: #2e7d32; color: #fff; }
+  #queueEmpty { color: #888; }
+  #staffPanel .note { font-size: 12px; color: #888; margin: 8px 0 0; }
+  body.staff #status { right: calc(var(--panel-w) + 12px); }
+  body.staff #portrait { display: none; } /* 직원 화면은 세로로 봐도 된다 (폰) */
+  /* 폭 800px보다 좁으면(폰): 캐릭터 화면은 숨기고 목록만 화면 가득 */
+  @media (max-width: 799px) {
+    body.staff { --panel-w: 100%; }
+    body.staff #stage, body.staff #soon { display: none; }
+    body.staff #staffPanel { border-left: 0; }
+    body.staff #status { left: 12px; right: 12px; max-width: none; text-align: left; z-index: 6; }
   }
 </style>
 </head>
@@ -255,6 +330,22 @@
 <div id="status" hidden></div>
 <div id="toast" hidden></div>
 <div id="previewBadge" hidden></div>
+<aside id="staffPanel" hidden aria-label="관리자 화면">
+  <h2>설정</h2>
+  <div class="box">
+    <div class="line">AI 색칠 <b id="aiState">…</b> <button type="button" id="aiToggle">끄기</button></div>
+    <div class="line"><label for="codeInput">칠판 코드</label> <input id="codeInput" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="서버 창"></div>
+    <div class="line">
+      <button type="button" class="notyet" disabled>펜 개수 설정<small>준비 중</small></button>
+      <button type="button" class="notyet" disabled>기기·펜-환자 연결<small>준비 중</small></button>
+    </div>
+  </div>
+  <p id="staffError" hidden></p>
+  <h2>순번 목록 <span id="queueCount"></span></h2>
+  <ol id="queueList"></ol>
+  <p id="queueEmpty">기다리는 아이가 없어요</p>
+  <p class="note">30분이 되면 자동으로 나가요 (시연용). 의료 정보 연계 시 진료실 입장 때 자동 처리 예정</p>
+</aside>
 <div id="portrait">아이패드를 가로로 돌려주세요 ↻</div>
 <div id="dialog" hidden>
   <div class="box">
@@ -295,7 +386,7 @@
   const BADGE_SIZE = 0.2;        // 순번 배지 글자 크기 (캐릭터 크기 대비. 115·148·180px → 23·30·36px)
   const TICKET_EARLY_MAX_MS = 10 * MIN; // 30분은 순번 받은 순간부터 재지만, 그리는 시간은 최대 10분까지만 넣는다 (12/3, server.py와 같은 숫자)
   const SOON_W = 0.20;           // 곧 차례 칸 폭 (화면 폭 대비). 칸·돌아다니는 범위·가로 줄 시작점이 모두 이 숫자를 따른다
-  document.documentElement.style.setProperty('--soon-w', SOON_W * 100 + '%');
+  document.documentElement.style.setProperty('--soon-k', String(SOON_W));
   // 단계 (시간): 0 작게·자유 / 1 보통·줄 근처 / 2 크게·위쪽 가로 줄
   // 곧 차례 칸은 시간과 상관없이 모든 대기자 중 순번이 빠른 SOON_CAP명 (12/8)
   const NEAR_LINE_FY = 0.35;     // 10~20분: 화면 위쪽 35% 안에서만 왔다갔다 (줄 근처)
@@ -357,6 +448,8 @@
     document.body.classList.add('staff');
     $('pad').hidden = true;
     $('tray').hidden = true;
+    $('staffPanel').hidden = !SERVER_ON; // 순번 목록·설정칸은 서버와 연결될 때만 (12/8)
+    $('codeInput').value = BOARD_CODE;
   }
   if (isPreview && !isStaff) { $('previewBadge').textContent = '미리보기 모드 · 마우스 = 펜'; $('previewBadge').hidden = false; }
   if (urlSpeed > 1) { $('previewBadge').textContent = `빠르게 보기 ${urlSpeed}배`; $('previewBadge').hidden = false; }
@@ -1144,9 +1237,12 @@
   }
   // 줄 나누기 (12/8): 모든 대기자 중 순번이 빠른 SOON_CAP명 = 곧 차례 칸 (위에서 아래로 순번 순서),
   // 나머지 중 20분이 넘은 사람 = 위쪽 가로 줄 (왼쪽에서 순번 순서). 앞사람이 나가면 다음 순번이 칸으로 들어간다
+  // 호출된 캐릭터(12/8)는 크기 단계·정원과 상관없이 문 쪽(오른쪽 끝)에 호출한 순서로 서고, 정원 계산에서 빠진다
   function queueSplit() {
-    const all = [...chars.values()].filter((c) => !c.gone).sort(byTicket);
+    const live = [...chars.values()].filter((c) => !c.gone);
+    const all = live.filter((c) => !c.calledAt).sort(byTicket);
     return {
+      door: live.filter((c) => c.calledAt).sort((a, b) => a.calledAt - b.calledAt || byTicket(a, b)),
       soon: all.slice(0, SOON_CAP),
       line: all.slice(SOON_CAP).filter((c) => c.stage === 2),
     };
@@ -1168,6 +1264,13 @@
       size = Math.min(size, Math.floor(A / n)); // 줄에 다 들어가게
       const x = x0 + gap + A * (k + 0.5) / n - size / 2;
       return { x, y: gap, size };
+    }
+    if (c.lineKind === 'door') { // 호출됨: 오른쪽 끝(문 쪽), 위쪽 가로 줄 아래에 호출한 순서로 위에서 아래로. 크게
+      const pad = Math.round(H * CHAR_GAP);
+      const big = Math.round(H * SIZE_STEPS[SIZE_STEPS.length - 1]);
+      const y0 = gap + big + pad;  // 위쪽 가로 줄 아래
+      size = Math.max(1, Math.min(big, Math.floor((H - y0 - gap - pad * (n - 1)) / n)));
+      return { x: W - gap - size, y: y0 + k * (size + pad), size };
     }
     if (c.lineKind === 'soon') { // 칸 안: 정원만큼 같은 높이 칸으로 나눠 위에서 아래로 순번 순서 (크기는 각자)
       const pad = Math.round(H * CHAR_GAP);
@@ -1192,6 +1295,7 @@
     const now = performance.now();
     const list = [];
     for (const o of chars.values()) {
+      if (o.lineKind === 'door' && o !== c && !o.gone) { list.push(rectOf(o)); continue; } // 호출된 캐릭터 자리는 피한다
       if (o === c || o.gone || o.lineKind) continue; // 줄·곧 차례 칸에 선 캐릭터는 빼고
       const size = sizeOf(o);
       list.push(rectAt(o.spot, size));
@@ -1329,15 +1433,15 @@
   // 줄 다시 세우기 (12/8): 순번이 빠른 SOON_CAP명은 곧 차례 칸(위에서부터), 나머지 20분~은 가로 줄(왼쪽부터).
   // 빠진 자리는 당겨 채운다. 크기가 바뀌었으면(단계가 올라감) 그 자리에서 '쑥'
   function layoutLine(how) {
-    const { soon, line } = queueSplit();
-    const queued = new Set([...soon, ...line]);
+    const { door, soon, line } = queueSplit();
+    const queued = new Set([...door, ...soon, ...line]);
     for (const c of chars.values()) {     // 줄·칸에서 빠진 캐릭터는 다시 돌아다닌다 (순번이 나중에 바뀐 경우 등)
       if (c.gone || !c.lineKind || queued.has(c)) continue;
       c.lineKind = null;
       c.spot = nearestFreeSpot(c);
       if (!c.spawnHold) place(c, how);
     }
-    for (const [kind, members] of [['line', line], ['soon', soon]]) {
+    for (const [kind, members] of [['line', line], ['soon', soon], ['door', door]]) {
       members.forEach((c, k) => {
         const moved = c.lineKind !== kind || c.lineIndex !== k || c.lineCount !== members.length;
         c.lineKind = kind;
@@ -1437,7 +1541,8 @@
       ticket: 0,          // 순번 (setTicket)
       ticketAt: opts.ticketAt ?? null, // 순번 받은 시각 (서버로 보낼 때 같이)
       stage: Number.isFinite(opts.bornAt) ? Math.max(0, stageOf(vnow() - opts.bornAt)) : 0, // 크기 단계 (다른 화면에서 온 오래된 캐릭터는 처음부터 그 크기로)
-      lineKind: null,     // 'soon' 곧 차례 칸 / 'line' 위쪽 가로 줄 / null 돌아다님 (layoutLine)
+      lineKind: null,     // 'door' 호출됨(문 쪽) / 'soon' 곧 차례 칸 / 'line' 위쪽 가로 줄 / null 돌아다님 (layoutLine)
+      calledAt: null,     // 호출한 시각 (서버의 called, 12/8)
       spawnHold: !!opts.center, // 막 그린 캐릭터: 그린 자리에서 나타난 뒤 0.4초 뒤에 움직인다
       prevFrames: null,   // AI 색칠 그림으로 바꾸는 중이면 예전 장면들
       swapStart: 0,
@@ -1564,21 +1669,132 @@
       clearTimeout(timer);
       timer = setTimeout(async () => {
         c.el.classList.remove('holding');
-        if (await ask(`순번 ${c.ticket} (${c.bell}번 펜), 입장 처리할까요?`, '입장', '취소')) enter(c.id);
+        askEnter(c); // 목록의 [입장]과 같다 (칠판 코드 규칙도 같음)
       }, HOLD_MS);
     });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) c.el.addEventListener(type, cancel);
   }
-  async function enter(id) {
+  // ===== 직원 화면: 호출·입장 (12/8). 이 PC이거나 칠판 코드가 맞을 때만. 막히면 목록 위에 이유를 빨갛게 =====
+  const staffCode = () => ($('codeInput').value || '').trim() || BOARD_CODE;
+  function showStaffError(text) {
+    $('staffError').textContent = text || '';
+    $('staffError').hidden = !text;
+  }
+  // 서버에 보내고 { ok, data } 를 돌려준다. 막히거나 실패하면 이유를 보여 준다
+  async function staffSend(url, method, body, failText) {
     try {
-      const res = await fetch('/api/drawings/' + encodeURIComponent(id), { method: 'DELETE' });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const c = chars.get(id);
-      if (c) walkOut(c); // 칠판에서도 다음 확인 때 걸어 나간다
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, code: staffCode() }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showStaffError((data && data.error) || `${failText} (HTTP ${res.status})`);
+        return { ok: false, data };
+      }
+      showStaffError('');
+      return { ok: true, data };
     } catch (err) {
-      console.warn('입장 처리 실패:', err);
-      setStatus('입장 처리를 못 했어요. PC 서버를 확인해 주세요', true);
+      showStaffError(`${failText}. PC 서버를 확인해 주세요`);
+      return { ok: false, data: null };
     }
+  }
+  async function enter(id) {
+    const { ok } = await staffSend('/api/drawings/' + encodeURIComponent(id), 'DELETE', {}, '입장 처리를 못 했어요');
+    if (!ok) return;
+    const c = chars.get(id);
+    if (c) walkOut(c); // 칠판에서도 다음 확인 때 걸어 나간다
+    renderStaffList();
+  }
+  async function askEnter(c) {
+    if (c.gone || !$('dialog').hidden) return;
+    if (await ask(`순번 ${c.ticket} (${c.bell}번 펜), 입장 처리할까요?`, '입장', '취소')) enter(c.id);
+  }
+  // 호출 / 호출 취소: 진동벨 대신 그 캐릭터가 흔들리며 문 쪽(오른쪽)으로 간다. 아무 번호나 (순서 건너뛰기 가능)
+  async function setCalled(id, called) {
+    const { ok } = await staffSend('/api/drawings/' + encodeURIComponent(id) + '/call', 'POST', { called },
+      called ? '호출하지 못했어요' : '호출을 취소하지 못했어요');
+    const c = chars.get(id);
+    if (ok && c && !c.gone) { c.callChangedAt = performance.now(); applyCalled(c, called ? Date.now() : null); }
+  }
+  // 호출 상태 바꾸기 (서버의 called, 또는 방금 누른 버튼). 자리·흔들림을 바꾼다
+  function applyCalled(c, at) {
+    if (!!at === !!c.calledAt) { if (at) c.calledAt = at; return false; }
+    c.calledAt = at || null;
+    c.el.classList.toggle('called', !!at);
+    layoutLine('walk');
+    renderStaffList();
+    return true;
+  }
+
+  // ---- 순번 목록: 순번 순서로 [작은 그림] 순번 · 펜 색 · 기다린 시간 · [호출]/[취소] [입장] ----
+  const staffRows = new Map(); // id → { li, thumb, rev, ... }
+  function renderStaffList() {
+    if (!isStaff || !SERVER_ON) return;
+    const list = [...chars.values()].filter((c) => !c.gone && !c.localOnly).sort(byTicket);
+    const ids = new Set(list.map((c) => c.id));
+    for (const [id, row] of staffRows) if (!ids.has(id)) { row.li.remove(); staffRows.delete(id); }
+    list.forEach((c, i) => {
+      let row = staffRows.get(c.id);
+      if (!row) {
+        const li = document.createElement('li');
+        li.dataset.id = c.id;
+        li.innerHTML = '<canvas width="96" height="96"></canvas>'
+          + '<div class="info"><div class="tno"></div>'
+          + '<div class="sub"><span class="pendot"></span> <span class="pentext"></span> · <span class="wait"></span></div>'
+          + '<div class="calling" hidden>호출 중</div></div>'
+          + '<button type="button" class="call" data-act="call">호출</button>'
+          + '<button type="button" class="enter" data-act="enter">입장</button>';
+        row = { li, thumb: li.querySelector('canvas'), rev: -1 };
+        staffRows.set(c.id, row);
+      }
+      const { li } = row;
+      if ($('queueList').children[i] !== li) $('queueList').insertBefore(li, $('queueList').children[i] || null);
+      if (row.rev !== c.rev || row.frame !== c.frames[0]) { // 작은 그림 (AI 색칠로 바뀌면 다시)
+        row.rev = c.rev;
+        row.frame = c.frames[0];
+        const g = row.thumb.getContext('2d');
+        g.clearRect(0, 0, 96, 96);
+        drawFit(g, c.frames[0], 96, 96);
+      }
+      const pen = penOf(c.bell);
+      li.querySelector('.tno').textContent = `순번 ${c.ticket || '?'}`;
+      li.querySelector('.pendot').style.background = pen ? pen.color : '#999';
+      li.querySelector('.pentext').textContent = `${c.bell}번 펜`;
+      li.querySelector('.wait').textContent = `${Math.max(0, Math.floor((vnow() - c.bornAt) / MIN))}분`;
+      const called = !!c.calledAt;
+      li.classList.toggle('called', called);
+      li.querySelector('.calling').hidden = !called;
+      const b = li.querySelector('[data-act="call"], [data-act="uncall"]');
+      b.dataset.act = called ? 'uncall' : 'call';
+      b.className = called ? 'uncall' : 'call';
+      b.textContent = called ? '취소' : '호출';
+      b.setAttribute('aria-label', `순번 ${c.ticket} ${called ? '호출 취소' : '호출'}`);
+      li.querySelector('[data-act="enter"]').setAttribute('aria-label', `순번 ${c.ticket} 입장`);
+    });
+    $('queueEmpty').hidden = list.length > 0;
+    $('queueCount').textContent = list.length ? `(${list.length}명)` : '';
+    $('aiState').textContent = serverAi ? '켜짐' : '꺼짐';
+    $('aiToggle').textContent = serverAi ? '끄기' : '켜기';
+  }
+  if (isStaff && SERVER_ON) {
+    $('queueList').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-act]');
+      if (!b) return;
+      const id = b.closest('li').dataset.id;
+      const c = chars.get(id);
+      if (!c || c.gone) return;
+      if (b.dataset.act === 'call') setCalled(id, true);
+      else if (b.dataset.act === 'uncall') setCalled(id, false);
+      else if (b.dataset.act === 'enter') askEnter(c);
+    });
+    // AI 색칠 켜기/끄기 (칠판 코드 필요, 이 PC는 없어도 됨)
+    $('aiToggle').addEventListener('click', async () => {
+      const { ok, data } = await staffSend('/api/settings', 'POST', { ai: !serverAi }, 'AI 색칠을 바꾸지 못했어요');
+      if (ok && data && typeof data.ai === 'boolean') { serverAi = data.ai; aiSettingError = ''; renderStatus(); renderStaffList(); }
+    });
+    setInterval(renderStaffList, 1000); // 기다린 시간
   }
   function ask(text, yesLabel, noLabel) {
     $('dialogText').textContent = text;
@@ -1673,9 +1889,16 @@
           addRemoteChar(item);
         }
       }
+      // 호출 (12/8): 서버가 알려 준 호출 중인 캐릭터 → 흔들리며 문 쪽으로 / 취소되면 원래 자리로
+      const called = st.called || {};
+      for (const c of chars.values()) {
+        // 방금 버튼으로 바꾼 것은 1.5초 동안 그대로 (서버가 바뀌기 전에 보낸 답으로 되돌아가지 않게)
+        if (!c.gone && performance.now() - (c.callChangedAt || 0) > 1500) applyCalled(c, Number(called[c.id]) || null);
+      }
       seq = st.seq;
       connected = true;
       renderStatus();
+      renderStaffList();
       renderTray();
       for (const c of chars.values()) if (c.unsent) sendChar(c); // 못 보낸 것 다시 보내기
     } catch (err) {
@@ -1715,7 +1938,7 @@
   for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
     document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
   }
-  document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('touchmove', (e) => { if (!e.target.closest('#staffPanel')) e.preventDefault(); }, { passive: false }); // 직원 목록은 위아래로 밀 수 있게
   document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
   document.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -1737,6 +1960,7 @@
           const data = await res.json().catch(() => null);
           aiSettingError = (data && data.error) || `AI 색칠을 바꾸지 못했어요 (HTTP ${res.status})`;
           renderStatus();
+          showStaffError(aiSettingError); // 목록 위에도
         }).catch(() => {});
     ready.then(poll);
   }

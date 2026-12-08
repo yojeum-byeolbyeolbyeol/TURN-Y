@@ -30,10 +30,12 @@ API (화면들이 쓴다)
   POST   /api/ticket           → { ticket, at } 순번 하나 받기 (at = 받은 시각, 서버 시계)
   POST   /api/drawings         { id?, bell?, ticket?, ticketAt?, kind, image, sentAt } → { id, bell, ticket, bornAt }
                                id를 같이 보내면, 같은 id로 다시 보내도 한 번만 들어간다
-  GET    /api/state?since=N    { boot, seq, vnow, speed, ai, ids, items, gone, bells } — items는 N보다 새 그림만,
+  GET    /api/state?since=N    { boot, seq, vnow, speed, ai, ids, items, gone, bells, called } — items는 N보다 새 그림만,
                                bells는 지금 사용 중인 펜 번호들 (캐릭터가 화면에 있는 펜),
                                gone은 최근 30초 동안 사라진 캐릭터와 이유 { id: "enter"|"expire"|"replace"|"clear" }
-  DELETE /api/drawings/<id>    입장 처리(삭제)
+  DELETE /api/drawings/<id>    { code? } 입장 처리(삭제) — 이 PC이거나 칠판 코드가 맞을 때만 (12/8)
+  POST   /api/drawings/<id>/call   { called: true|false, code? } 호출 / 호출 취소 — 이 PC이거나 칠판 코드 (12/8)
+                               called는 /api/state의 called { id: 호출한 시각 }으로 모든 화면에 알린다
   POST   /api/clear            { code? } 전부 삭제 — 이 PC이거나 칠판 코드가 맞을 때만
   POST   /api/settings         { speed } — 시계 속도 (1~120배) / { ai: true|false, code? } — AI 색칠 켜기/끄기 (이 PC이거나 칠판 코드)
   POST   /api/colorize         { id, code, image: PNG, label? } → { image, ms, model, text } — AI 색칠
@@ -409,6 +411,8 @@ class Handler(SimpleHTTPRequestHandler):
                 "items": [d for d in ordered if d["seq"] > since],
                 "gone": {k: g["why"] for k, g in recent_gone.items()},
                 "bells": sorted({d["bell"] for d in drawings.values()}),  # 사용 중인 펜 (11/24 펜 돌려쓰기)
+                # 호출된 캐릭터 { id: 호출한 시각 } (12/8). 그림을 다시 보내지 않게 따로 보낸다
+                "called": {d["id"]: d["calledAt"] for d in drawings.values() if d.get("calledAt")},
             }
         self.send_json(data)
 
@@ -426,6 +430,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"ticket": ticket, "at": at})
         if path == "/api/colorize":
             return self.api_colorize()
+        if path.startswith("/api/drawings/") and path.endswith("/call"):
+            return self.api_call(path[len("/api/drawings/"):-len("/call")])
         if path.startswith("/api/drawings/") and path.endswith("/image"):
             return self.api_replace_image(path[len("/api/drawings/"):-len("/image")])
         if path == "/api/clear":
@@ -448,7 +454,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self.code_ok(data):
                     print("  → AI 색칠 켜기/끄기 막음 (칠판 코드가 맞지 않음)")
                     return self.send_error_json(
-                        HTTPStatus.FORBIDDEN, "AI 색칠을 바꾸지 못했어요: 칠판 코드가 맞지 않아요 (/wall?ai=off&code=칠판코드)")
+                        HTTPStatus.FORBIDDEN, "AI 색칠을 바꾸지 못했어요: 칠판 코드가 맞지 않아요")
                 with lock:
                     changed = data["ai"] != ai_enabled
                     ai_enabled = data["ai"]
@@ -620,12 +626,40 @@ class Handler(SimpleHTTPRequestHandler):
         print("  → %s 캐릭터 그림을 AI 색칠 그림으로 바꿈 (%dKB)" % (name, len(image) // 1024))
         self.send_json({"id": drawing_id, "rev": rev})
 
+    def api_call(self, drawing_id):
+        """호출 / 호출 취소 (12/8). 진동벨이 없어서 화면에서 캐릭터가 흔들리며 문 쪽으로 간다.
+        이 PC이거나 칠판 코드가 맞을 때만"""
+        data = self.read_json()
+        if not self.code_ok(data):
+            print("  → 호출 막음 (칠판 코드가 맞지 않음)")
+            return self.send_error_json(HTTPStatus.FORBIDDEN, "호출하지 못했어요: 칠판 코드가 맞지 않아요")
+        called = data.get("called") if isinstance(data, dict) else None
+        if not isinstance(called, bool):
+            return self.send_error_json(HTTPStatus.BAD_REQUEST, "called는 true/false")
+        with lock:
+            d = drawings.get(drawing_id)
+            if not d:
+                return self.send_error_json(HTTPStatus.NOT_FOUND, "그 캐릭터가 없어요 (이미 나갔어요)")
+            changed = bool(d.get("calledAt")) != called
+            if called and not d.get("calledAt"):
+                d["calledAt"] = time.time() * 1000
+            elif not called:
+                d.pop("calledAt", None)
+            name = who(d)
+        if changed:
+            print("  → %s %s" % (name, "호출" if called else "호출 취소"))
+        self.send_json({"id": drawing_id, "called": called})
+
     # ---- DELETE ----
     def do_DELETE(self):
         path = urlsplit(self.path).path
         if not path.startswith("/api/drawings/"):
             return self.send_error_json(HTTPStatus.NOT_FOUND, "없는 주소")
         target = path.rsplit("/", 1)[-1]
+        # 입장 처리도 이 PC이거나 칠판 코드가 맞을 때만 (12/8). 코드는 { code } 본문으로
+        if not self.code_ok(self.read_json()):
+            print("  → 입장 처리 막음 (칠판 코드가 맞지 않음)")
+            return self.send_error_json(HTTPStatus.FORBIDDEN, "입장 처리를 못 했어요: 칠판 코드가 맞지 않아요")
         with lock:
             gone = drawings.pop(target, None)
             if gone:
