@@ -68,22 +68,12 @@
   .char .inner { position: absolute; inset: 0; transition: opacity 0.4s ease; }
   .char.new .inner { opacity: 0; }  /* 나타날 때 스르르 */
   .char.leaving .inner { opacity: 0; transition: opacity 3s ease-in; } /* 입장·30분 끝: 걸어 나가며 점점 흐려짐 */
-  /* 마지막 반짝임 (11/24): 그림은 또렷하게 두고, 둘레 빛만 크게 세졌다 약해졌다.
-     30분 끝·입장 처리로 걸어 나가는 동안에도 계속. 반짝이는 캐릭터(.sparkle)에만 켜진다.
-     빛 크기·간격은 JS의 SPARKLE_* 숫자 → 아래 @keyframes glowPulse는 JS가 그 숫자로 만들어 넣는다 */
-  .char.sparkle canvas { animation: glowPulse var(--spark-ms, 0.5s) ease-in-out infinite alternate; }
-  /* 큰 빛(셀 때 약 37px까지 진하게 퍼짐)이 옆 캐릭터 그림을 덮지 않게, 반짝이는 캐릭터는 한 층 아래에 둔다.
-     빛은 옆 그림 '뒤로' 퍼져서 옆 그림 둘레 빈 곳에만 보인다 */
-  .char { z-index: 1; }
-  .char.sparkle { z-index: 0; }
-  /* 11/24 결정: 그림은 원래 색 그대로. 단계 색(--stage: 파랑·노랑·빨강)은 배지와 그림 둘레의 테두리 빛으로만 */
+  /* 12/8 멘토링: 단계 색·둘레 빛·마지막 반짝임은 없앴다. 기다린 시간은 크기(작게 → 보통 → 크게)로만 보인다 */
   .char canvas {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: contain;
-    filter: drop-shadow(0 0 3px var(--stage, transparent)) drop-shadow(0 0 6px var(--stage, transparent));
-    transition: filter 0.6s ease;
   }
   .bell {
     position: absolute;
@@ -93,7 +83,7 @@
     padding: 0.05em 0.35em;
     border-radius: 999px;
     text-align: center;
-    background: var(--pen, #2e7d32); /* 순번 배지 (12/3): 바탕 = 펜 색 (어느 벨인지). 단계 색은 그림 둘레 빛으로만 */
+    background: var(--pen, #2e7d32); /* 순번 배지 (12/3): 바탕 = 펜 색 (어느 벨인지) */
     color: var(--ink, #fff);
     box-shadow: 0 0 0 3px #fff;      /* 흰 화면·그림 위에서도 잘 보이게 흰 테두리 */
     font-size: var(--bell-size, 30px);
@@ -250,8 +240,6 @@
   }
   @media (prefers-reduced-motion: reduce) {
     #ghosts canvas, .char .inner, .pen { transition: none; }
-    /* 동작 줄이기: 반짝이지 않고 빛만 세게 고정 (빛 크기는 JS가 넣는 --glow-strong) */
-    .char.sparkle canvas { animation: none; filter: var(--glow-strong); }
   }
 </style>
 </head>
@@ -297,30 +285,19 @@
 
   // ===== 캐릭터의 30분 (11/5 결정) =====
   const MIN = 60 * 1000;
-  const LIFE_MS = 30 * MIN;      // 캐릭터 하나가 있는 시간
-  const STAGE_MS = 10 * MIN;     // 10분마다 색·움직임이 바뀐다
-  // 마지막 반짝임 (11/24): 그림은 깜빡이지 않고, 둘레 빛이 크게 세졌다 약해졌다 한다
-  const SPARKLE_LAST_MS = 10 * 1000;  // 사라지기 전 반짝이는 시간 (진짜 시간 10초. 빠르게 보기에서도 10초)
-  const SPARKLE_MS = 500;             // 둘레 빛이 세졌다 약해졌다 하는 간격
-  const SPARKLE_GLOW_LOW = [6, 16];   // 약할 때 빛 번짐(px): 안쪽·바깥쪽 두 겹 (평소 빛은 3·6px)
-  const SPARKLE_GLOW_HIGH = [12, 32]; // 셀 때 빛 번짐(px): 약할 때의 두 배
-  {
-    const glow = ([a, b]) => `drop-shadow(0 0 ${a}px var(--stage)) drop-shadow(0 0 ${b}px var(--stage))`;
-    const css = document.createElement('style');
-    css.textContent = `@keyframes glowPulse { from { filter: ${glow(SPARKLE_GLOW_LOW)}; } to { filter: ${glow(SPARKLE_GLOW_HIGH)}; } }`;
-    document.head.append(css);
-    document.documentElement.style.setProperty('--spark-ms', SPARKLE_MS + 'ms');
-    document.documentElement.style.setProperty('--glow-strong', glow(SPARKLE_GLOW_HIGH));
-  }
-  const colorOfName = (name) => PENS.find((p) => p.name === name).color;
-  const SOON_MS = 25 * MIN;      // 25~30분(남은 5분): 왼쪽 회색 칸에 세로 한 줄로 선다 (11/23 결정)
-  const BADGE_SIZE = 0.2;        // 순번 배지 글자 크기 (캐릭터 크기 대비. 아이패드 148px → 30px, 12/3)
+  const LIFE_MS = 30 * MIN;      // 캐릭터 하나가 있는 시간 (시연용 기본값. 나중에 의료 정보 연계·직원 처리로 바뀐다)
+  const STAGE_MS = 10 * MIN;     // 10분마다 크기·움직임이 바뀐다
+  // 크기 단계 (12/8 멘토링: 색 변화는 눈에 잘 안 띄어서 크기로). 화면 높이 대비, 단계 0·1·2 = 0~10분·10~20분·20분~
+  const SIZE_STEPS = [0.14, 0.18, 0.22]; // 아이패드(820px)에서 115·148·180px
+  const GROW_MS = 600;           // 단계가 바뀔 때 '쑥' 커지는 시간
+  const GROW_EASE = 'cubic-bezier(0.34, 1.56, 0.64, 1)'; // 살짝 넘쳤다 돌아오는 '쑥'
+  const SOON_CAP = 3;            // 곧 차례 칸 정원: 순번이 빠른 3명만 (시간이 아니라 순번, 12/8)
+  const BADGE_SIZE = 0.2;        // 순번 배지 글자 크기 (캐릭터 크기 대비. 115·148·180px → 23·30·36px)
   const TICKET_EARLY_MAX_MS = 10 * MIN; // 30분은 순번 받은 순간부터 재지만, 그리는 시간은 최대 10분까지만 넣는다 (12/3, server.py와 같은 숫자)
   const SOON_W = 0.20;           // 곧 차례 칸 폭 (화면 폭 대비). 칸·돌아다니는 범위·가로 줄 시작점이 모두 이 숫자를 따른다
   document.documentElement.style.setProperty('--soon-w', SOON_W * 100 + '%');
-  // 단계: 0 파랑 자유 / 1 노랑 줄 근처 / 2 빨강 위쪽 가로 줄 / 3 빨강 곧 차례 칸 세로 줄
-  const STAGE_COLORS = ['파랑', '노랑', '빨강', '빨강'].map(colorOfName);
-  const STAGE_INKS = ['파랑', '노랑', '빨강', '빨강'].map((n) => PENS.find((p) => p.name === n).ink); // 배지 글자 색 (노랑은 검정)
+  // 단계 (시간): 0 작게·자유 / 1 보통·줄 근처 / 2 크게·위쪽 가로 줄
+  // 곧 차례 칸은 시간과 상관없이 모든 대기자 중 순번이 빠른 SOON_CAP명 (12/8)
   const NEAR_LINE_FY = 0.35;     // 10~20분: 화면 위쪽 35% 안에서만 왔다갔다 (줄 근처)
   const NEAR_LINE_FX = 0.25;     // 10~20분: 자기 줄 자리에서 좌우로 이만큼까지만 (곧 차례 칸으로 공간이 좁아져서 0.15 → 0.25, 11/23)
 
@@ -341,20 +318,14 @@
   const MIN_STEP = 0.35;
   const MOTION_MS = 200;
   const FRAME_MAX = 480;         // 장면 최대 크기(픽셀). 여러 명이 같이 움직이므로 메모리를 아낀다
-  const COLOR_FADE_MS = 600;     // 색이 바뀔 때 스르르 바뀌는 시간
+  const COLOR_FADE_MS = 600;     // AI 색칠 그림으로 바뀔 때 스르르 바뀌는 시간
   const EXIT_MS = 3000;          // 입장 처리: 화면 오른쪽(문 쪽) 밖으로 걸어 나가는 시간 (11/5 결정)
-  // 겹치지 않기 (11/23): 돌아다니는 캐릭터(파랑·노랑)끼리만. 줄에 선 캐릭터(빨강)는 계산에서 뺀다
+  // 겹치지 않기 (11/23): 돌아다니는 캐릭터끼리만 (각자 자기 크기로). 줄·곧 차례 칸에 선 캐릭터는 계산에서 뺀다
   const CHAR_GAP = 0.02;         // 캐릭터 사이 여백 (화면 높이 대비)
   const SPOT_TRIES = 12;         // 다음 자리를 고를 때 먼저 아무 데나 뽑아 보는 후보 수
   const GRID_STEP = 0.025;       // 후보가 다 겹치면 이 간격의 격자로 촘촘히 빈자리를 찾는다 (0~1 자리 기준)
   const SPAWN_STEP = 0.05;       // 새 캐릭터가 빈자리를 찾을 때 둘러보는 간격 (0~1 자리 기준)
 
-  // 캐릭터 크기 (화면 높이 대비): 처음부터 한 크기로 고정 (11/23 결정).
-  // 펜 8자루 = 최대 8명이 노랑 단계(위쪽 35% 띠)에서도 안 겹치고 들어가는 크기
-  const CHAR_SIZE = 0.18;
-  function charSize() {
-    return CHAR_SIZE;
-  }
 
   // PC 서버(server.py)로 열었을 때만 직원 화면(/wall)과 주고받는다.
   // preview.html·더블클릭(file://)으로 열면 이 화면 혼자 동작한다.
@@ -1166,15 +1137,19 @@
   }
   requestAnimationFrame(tick);
 
-  // ---- 자리: 0~10분은 자유롭게, 10~20분은 줄 근처, 20~30분은 위쪽 줄에 순번 순서로 ----
-  function sizeNow() {
-    return Math.round(stage.clientHeight * charSize(chars.size));
+  // ---- 자리: 순번이 빠른 3명은 곧 차례 칸, 나머지는 0~10분 자유롭게 / 10~20분 줄 근처 / 20분~ 위쪽 줄 ----
+  // 크기는 캐릭터마다 기다린 시간으로 (작게 → 보통 → 크게, 12/8)
+  function sizeOf(c) {
+    return Math.round(stage.clientHeight * SIZE_STEPS[Math.min(SIZE_STEPS.length - 1, Math.max(0, c.stage))]);
   }
-  function lineMembers() {   // 20~25분: 위쪽 가로 줄
-    return [...chars.values()].filter((c) => c.stage === 2 && !c.gone).sort(byTicket);
-  }
-  function soonMembers() {   // 25~30분: 곧 차례 칸 세로 줄
-    return [...chars.values()].filter((c) => c.stage === 3 && !c.gone).sort(byTicket);
+  // 줄 나누기 (12/8): 모든 대기자 중 순번이 빠른 SOON_CAP명 = 곧 차례 칸 (위에서 아래로 순번 순서),
+  // 나머지 중 20분이 넘은 사람 = 위쪽 가로 줄 (왼쪽에서 순번 순서). 앞사람이 나가면 다음 순번이 칸으로 들어간다
+  function queueSplit() {
+    const all = [...chars.values()].filter((c) => !c.gone).sort(byTicket);
+    return {
+      soon: all.slice(0, SOON_CAP),
+      line: all.slice(SOON_CAP).filter((c) => c.stage === 2),
+    };
   }
   // 곧 차례 칸의 오른쪽 끝(px). 파랑·노랑·가로 줄은 이 오른쪽에서만 선다
   function soonRight() {
@@ -1185,29 +1160,29 @@
     const H = stage.clientHeight;
     const gap = Math.round(H * EDGE_GAP);
     const x0 = soonRight();
-    let size = sizeNow();
+    let size = sizeOf(c);
     const n = Math.max(1, c.lineCount || 1);
     const k = c.lineIndex || 0;
-    if (c.stage === 2) {     // 가로 줄: 칸 오른쪽부터, 왼쪽에서 순번 순서
+    if (c.lineKind === 'line') { // 가로 줄: 칸 오른쪽부터, 왼쪽에서 순번 순서
       const A = W - x0 - gap * 2;
       size = Math.min(size, Math.floor(A / n)); // 줄에 다 들어가게
       const x = x0 + gap + A * (k + 0.5) / n - size / 2;
       return { x, y: gap, size };
     }
-    if (c.stage === 3) {     // 칸 안 세로 줄: 위에서 아래로 순번 순서. 넘치면 칸 안 캐릭터만 작아진다
+    if (c.lineKind === 'soon') { // 칸 안: 정원만큼 같은 높이 칸으로 나눠 위에서 아래로 순번 순서 (크기는 각자)
       const pad = Math.round(H * CHAR_GAP);
-      size = Math.min(size, x0 - gap * 2, Math.floor((H - gap * 2 - pad * (n - 1)) / n));
-      return { x: (x0 - size) / 2, y: gap + k * (size + pad), size };
+      const slot = Math.floor((H - gap * 2 - pad * (SOON_CAP - 1)) / SOON_CAP);
+      size = Math.min(size, x0 - gap * 2, slot);
+      return { x: (x0 - size) / 2, y: gap + k * (slot + pad) + (slot - size) / 2, size };
     }
-    return rectAt(c.spot);
+    return rectAt(c.spot, size);
   }
-  // 자리(0~1) → 화면 네모(px). 돌아다니는 캐릭터용 (곧 차례 칸 오른쪽에서만)
-  function rectAt(spot) {
+  // 자리(0~1) → 화면 네모(px). 돌아다니는 캐릭터용 (곧 차례 칸 오른쪽에서만). size = 그 캐릭터 크기
+  function rectAt(spot, size) {
     const W = stage.clientWidth;
     const H = stage.clientHeight;
     const gap = Math.round(H * EDGE_GAP);
     const x0 = soonRight();
-    const size = sizeNow();
     const x = x0 + gap + Math.max(0, W - x0 - size - gap * 2) * spot.fx;
     const y = gap + Math.max(0, H - size - gap * 2) * spot.fy;
     return { x, y, size };
@@ -1217,15 +1192,16 @@
     const now = performance.now();
     const list = [];
     for (const o of chars.values()) {
-      if (o === c || o.gone || o.stage >= 2) continue; // 줄·곧 차례 칸에 선 캐릭터는 빼고
-      list.push(rectAt(o.spot));
-      if (o.fromSpot && now < o.walkEnd) list.push(rectAt(o.fromSpot));
+      if (o === c || o.gone || o.lineKind) continue; // 줄·곧 차례 칸에 선 캐릭터는 빼고
+      const size = sizeOf(o);
+      list.push(rectAt(o.spot, size));
+      if (o.fromSpot && now < o.walkEnd) list.push(rectAt(o.fromSpot, size));
     }
     return list;
   }
   // 그 자리에 서면 겹치는 넓이의 합 (0이면 안 겹침). 여백 CHAR_GAP까지 겹침으로 친다
   function overlapScore(c, spot, obstacles) {
-    const r = rectAt(spot);
+    const r = rectAt(spot, sizeOf(c));
     const pad = stage.clientHeight * CHAR_GAP;
     let sum = 0;
     for (const q of obstacles || obstaclesFor(c)) {
@@ -1301,21 +1277,25 @@
     c.spot = spot;
     place(c, 'walk');
   }
+  // how: 'walk' 걸어감 / 'grow' 제자리에서 '쑥' 커짐 / 'resize' 화면 크기·자리 맞춤 / 'none' 바로.
+  // 걷거나 커질 때 크기는 늘 GROW_MS 동안 '쑥' (걷는 1.5초와 따로)
   function place(c, how) {
     const r = rectOf(c);
+    const grow = `width ${GROW_MS}ms ${GROW_EASE}, height ${GROW_MS}ms ${GROW_EASE}`;
     c.el.style.transition =
-      how === 'walk' ? `transform ${WALK_MS}ms ease-in-out, width ${WALK_MS}ms ease, height ${WALK_MS}ms ease`
+      how === 'walk' ? `transform ${WALK_MS}ms ease-in-out, ${grow}`
+      : how === 'grow' ? `transform ${GROW_MS}ms ease, ${grow}`
       : how === 'resize' ? `transform ${RESIZE_MS}ms ease, width ${RESIZE_MS}ms ease, height ${RESIZE_MS}ms ease`
       : 'none';
+    c.placedSize = r.size;
     c.el.style.width = c.el.style.height = r.size + 'px';
     c.el.style.transform = `translate(${Math.round(r.x)}px, ${Math.round(r.y)}px)`;
     c.el.style.setProperty('--bell-size', Math.max(18, Math.round(r.size * BADGE_SIZE)) + 'px');
   }
   // 화면 좌표(가운데 점) → 0~1 자리 (곧 차례 칸 오른쪽 기준. 칸 위면 fx = 0, 칸 바로 오른쪽)
-  function spotAt(cx, cy) {
+  function spotAt(cx, cy, size) {
     const W = stage.clientWidth;
     const H = stage.clientHeight;
-    const size = sizeNow();
     const gap = Math.round(H * EDGE_GAP);
     const x0 = soonRight();
     const clamp = (v) => Math.min(1, Math.max(0, v));
@@ -1332,7 +1312,8 @@
   }
   // 10~20분: 위쪽(줄 근처)에서, 앞으로 설 줄 자리 근처로 조금씩
   function nearLineSpot(c) {
-    const waiting = [...chars.values()].filter((o) => (o.stage === 1 || o.stage === 2) && !o.gone).sort(byTicket);
+    // 앞으로 설 가로 줄 자리 근처 (곧 차례 칸에 들어간 사람은 빼고 순번 순서)
+    const waiting = [...chars.values()].filter((o) => !o.gone && o.lineKind !== 'soon' && (o.stage === 1 || o.stage === 2)).sort(byTicket);
     const k = Math.max(0, waiting.indexOf(c));
     const target = (k + 0.5) / Math.max(1, waiting.length);
     const clamp = (v) => Math.min(1, Math.max(0, v));
@@ -1342,24 +1323,34 @@
     });
   }
   function wander(c) {
-    if (c.stage >= 2 || c.gone) return; // 줄·곧 차례 칸에 서 있으면 제자리 움직임만
+    if (c.lineKind || c.gone) return; // 줄·곧 차례 칸에 서 있으면 제자리 움직임만
     walkTo(c, c.stage === 1 ? nearLineSpot(c) : freeSpot(c));
   }
-  // 줄 다시 세우기: 가로 줄은 왼쪽부터, 곧 차례 칸은 위에서부터 순번 순서. 빠진 자리는 당겨 채운다
+  // 줄 다시 세우기 (12/8): 순번이 빠른 SOON_CAP명은 곧 차례 칸(위에서부터), 나머지 20분~은 가로 줄(왼쪽부터).
+  // 빠진 자리는 당겨 채운다. 크기가 바뀌었으면(단계가 올라감) 그 자리에서 '쑥'
   function layoutLine(how) {
-    for (const [kind, members] of [[2, lineMembers()], [3, soonMembers()]]) {
+    const { soon, line } = queueSplit();
+    const queued = new Set([...soon, ...line]);
+    for (const c of chars.values()) {     // 줄·칸에서 빠진 캐릭터는 다시 돌아다닌다 (순번이 나중에 바뀐 경우 등)
+      if (c.gone || !c.lineKind || queued.has(c)) continue;
+      c.lineKind = null;
+      c.spot = nearestFreeSpot(c);
+      if (!c.spawnHold) place(c, how);
+    }
+    for (const [kind, members] of [['line', line], ['soon', soon]]) {
       members.forEach((c, k) => {
         const moved = c.lineKind !== kind || c.lineIndex !== k || c.lineCount !== members.length;
         c.lineKind = kind;
         c.lineIndex = k;
         c.lineCount = members.length;
-        if (moved || how === 'resize') place(c, how);
+        if (c.spawnHold) return;          // 막 그린 캐릭터: 그린 자리에서 나타난 뒤 걸어간다 (createChar)
+        if (moved || how === 'resize' || rectOf(c).size !== c.placedSize) place(c, how);
       });
     }
   }
   function relayoutAll(except) {
-    for (const c of chars.values()) if (c !== except && c.stage < 2 && !c.gone) place(c, 'resize');
     layoutLine('resize');
+    for (const c of chars.values()) if (c !== except && !c.lineKind && !c.gone && !c.spawnHold) place(c, 'resize');
     renderStatus();
     renderTray(); // 캐릭터가 생기거나 사라지면 펜 꽂이의 사용 중 표시도 바꾼다
   }
@@ -1368,45 +1359,37 @@
     for (const c of chars.values()) if (!c.gone) place(c, 'none');
   });
 
-  // ---- 10분 단계 확인 (0.5초마다): 색 바꾸기, 줄 서기, 깜빡임, 30분이 되면 걸어 나가기 ----
-  const stageOf = (age) => (age < STAGE_MS ? 0 : age < STAGE_MS * 2 ? 1 : age < SOON_MS ? 2 : 3);
+  // ---- 10분 단계 확인 (0.5초마다): 크기 키우기, 줄 서기, 30분이 되면 걸어 나가기 ----
+  const stageOf = (age) => (age < STAGE_MS ? 0 : age < STAGE_MS * 2 ? 1 : 2);
   function updateStages() {
     const v = vnow();
     let lineChanged = false;
     for (const c of [...chars.values()]) {
       if (c.gone) continue;
       const age = v - c.bornAt;
-      if (age >= LIFE_MS) { walkOut(c); continue; } // 30분: 입장 처리 때처럼 오른쪽 밖으로 걸어 나간다 (11/5 결정)
+      if (age >= LIFE_MS) { walkOut(c); continue; } // 30분: 입장 처리 때처럼 오른쪽 밖으로 걸어 나간다 (11/5 결정, 시연용)
       const st = stageOf(age);
       if (st !== c.stage) {
         const before = c.stage;
         c.stage = st;
         c.el.dataset.stage = st;
-        setStageColor(c, STAGE_COLORS[st], STAGE_INKS[st]); // 배지·테두리 빛만. 처음에는 펜 색에서 파랑으로
-        if (st >= 2 || before >= 2) lineChanged = true; // 가로 줄에 서거나, 곧 차례 칸으로 걸어 들어간다
-        else if (before >= 0) wander(c);     // 노랑이 되면 바로 줄 근처로 걸어간다
+        if (st === 2 || c.lineKind) lineChanged = true; // 가로 줄에 서거나, 칸·줄 안에서 '쑥' 커진다 (layoutLine)
+        else if (before >= 0) wander(c);    // 보통이 되면 걸어가며 '쑥' 커지고 줄 근처로
+        else place(c, 'grow');
       }
-      const leftReal = (LIFE_MS - age) / clock.speed;
-      setSparkle(c, leftReal <= SPARKLE_LAST_MS); // 마지막 10초: 둘레 빛·별 반짝임 (그림은 또렷하게)
     }
     if (lineChanged) layoutLine('walk');
   }
   setInterval(updateStages, 500);
 
-  // 마지막 반짝임 켜고 끄기 (반짝이는 캐릭터에만 큰 빛 애니메이션이 돌아서 아이패드가 덜 무겁다)
-  function setSparkle(c, on) {
-    c.el.classList.toggle('sparkle', on);
-  }
-
   // 입장 처리·30분 끝: 지금 자리에서 화면 오른쪽(문 쪽) 밖으로 천천히 걸어 나가며 흐려진다.
-  // 나가는 동안 둘레 빛·별이 반짝인다 (30분 끝·입장 처리 모두 같은 모습). 서버도 같은 때 지운다.
+  // 30분 끝·입장 처리 모두 같은 모습. 서버도 같은 때 지운다. 앞사람이 나가면 다음 순번이 곧 차례 칸으로 들어온다.
   // 제자리 움직임(기울기 등)과 번호 배지는 나가는 동안에도 보인다. 줄에 있던 자리는 남은 친구들이 당겨 채운다.
   function walkOut(c) {
     if (c.gone) return;
     c.gone = true;
     for (const t of c.timers) { clearTimeout(t); clearInterval(t); } // 더 이상 왔다갔다 하지 않는다
     c.timers = [];
-    setSparkle(c, true);
     const r = c.el.getBoundingClientRect();
     const s = stage.getBoundingClientRect();
     const x = r.left - s.left;
@@ -1453,7 +1436,9 @@
       bornAt: opts.bornAt,
       ticket: 0,          // 순번 (setTicket)
       ticketAt: opts.ticketAt ?? null, // 순번 받은 시각 (서버로 보낼 때 같이)
-      stage: -1,          // 아직 단계 전 (곧 updateStages가 정한다)
+      stage: Number.isFinite(opts.bornAt) ? Math.max(0, stageOf(vnow() - opts.bornAt)) : 0, // 크기 단계 (다른 화면에서 온 오래된 캐릭터는 처음부터 그 크기로)
+      lineKind: null,     // 'soon' 곧 차례 칸 / 'line' 위쪽 가로 줄 / null 돌아다님 (layoutLine)
+      spawnHold: !!opts.center, // 막 그린 캐릭터: 그린 자리에서 나타난 뒤 0.4초 뒤에 움직인다
       prevFrames: null,   // AI 색칠 그림으로 바꾸는 중이면 예전 장면들
       swapStart: 0,
       kind: MOTION_KIND,
@@ -1470,29 +1455,42 @@
       unsent: false,
       sending: false,
     };
+    c.el.dataset.stage = c.stage;
     chars.set(c.id, c);
-    c.spot = opts.center ? spotAt(opts.center.x, opts.center.y)
+    c.spot = opts.center ? spotAt(opts.center.x, opts.center.y, sizeOf(c))
       : opts.spot || { fx: Math.random(), fy: Math.random() };
     setBell(c, opts.bell);
     setTicket(c, opts.ticket);
     place(c, 'none');
-    relayoutAll(c);
-    // 다른 캐릭터와 겹치면: 그린 캐릭터는 가까운 빈자리로 살짝 걸어가고,
-    // 다른 화면에서 온 캐릭터는 처음부터 빈자리에 생긴다 (11/23)
-    const free = nearestFreeSpot(c);
-    // 곧 차례 칸 위에 그렸으면: 그린 자리에서 나타난 뒤 칸 밖으로 걸어 나온다 (11/23)
+    // 곧 차례 칸 위에 그렸으면: 칸 위 그린 자리에서 나타난다 (11/23)
     const inSoon = !!opts.center && opts.center.x < soonRight();
     if (inSoon) {
-      const r = rectAt(c.spot);
+      const r = rectAt(c.spot, sizeOf(c));
       el.style.transform = `translate(${Math.round(Math.max(0, opts.center.x - r.size / 2))}px, ${Math.round(r.y)}px)`;
     }
+    relayoutAll(c);       // 순번이 빠르면 곧 차례 칸, 아니면 돌아다님 (12/8)
+    if (c.lineKind) {
+      // 곧 차례 칸(또는 줄) 자리로: 그린 캐릭터는 나타난 뒤 0.4초 뒤에 걸어가고, 다른 화면에서 온 캐릭터는 바로 그 자리
+      if (opts.center) {
+        c.timers.push(setTimeout(() => { c.spawnHold = false; if (!c.gone) place(c, c.lineKind ? 'walk' : 'none'); }, 400));
+      } else { c.spawnHold = false; place(c, 'none'); }
+      requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('new')));
+      if (isStaff) setupHold(c);
+      startTimers(c);
+      updateStages();
+      return c;
+    }
+    c.spawnHold = false;
+    // 다른 캐릭터와 겹치면: 그린 캐릭터는 가까운 빈자리로 살짝 걸어가고,
+    // 다른 화면에서 온 캐릭터는 처음부터 빈자리에 생긴다 (11/23). 칸 위에 그렸으면 칸 밖으로 걸어 나온다
+    const free = nearestFreeSpot(c);
     if (free !== c.spot || inSoon) {
       if (opts.center) {
         // 갈 자리를 바로 찜해 둔다 (같이 생긴 친구가 같은 자리를 고르지 않게). 걷기는 0.4초 뒤 나타나고 나서
         c.fromSpot = c.spot;
         c.walkEnd = performance.now() + 400 + WALK_MS;
         c.spot = free;
-        c.timers.push(setTimeout(() => { if (!c.gone && c.stage < 2) place(c, 'walk'); }, 400));
+        c.timers.push(setTimeout(() => { if (!c.gone && !c.lineKind) place(c, 'walk'); }, 400));
       } else { c.spot = free; place(c, 'none'); }
     }
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('new')));
@@ -1502,13 +1500,12 @@
     return c;
   }
 
-  // 펜 번호(진동벨): 배지 바탕색이 펜 색. 단계 전 처음 잠깐은 둘레 빛도 펜 색
+  // 펜 번호(진동벨): 배지 바탕색이 펜 색
   function setBell(c, bell) {
     c.bell = bell;
     const pen = penOf(bell);
     c.bellEl.style.setProperty('--pen', pen ? pen.color : '#2e7d32');
     c.bellEl.style.setProperty('--ink', pen ? pen.ink : '#fff');
-    if (c.stage < 0 && pen) setStageColor(c, pen.color, pen.ink);
   }
   // 순번 배지 (12/3): 순번을 크게, 숫자만. 순번이 바뀌면 줄도 다시 선다
   function setTicket(c, ticket) {
@@ -1517,12 +1514,7 @@
     noteTicket(ticket);
     c.bellEl.textContent = String(ticket);
     c.bellEl.setAttribute('aria-label', `순번 ${ticket}, ${c.bell}번 펜`);
-    if (charsReady && c.stage >= 1) layoutLine('walk');
-  }
-  // 단계 색은 그림 둘레 빛으로만 보인다 (그림은 원래 색 그대로, 11/24 결정. 배지는 펜 색, 12/3). 0.6초 동안 스르르 (CSS)
-  function setStageColor(c, color, ink) {
-    c.el.style.setProperty('--stage', color);
-    c.el.style.setProperty('--stage-ink', ink);
+    if (charsReady && chars.has(c.id)) layoutLine('walk'); // 순번이 곧 차례 칸·줄 순서를 정한다
   }
 
   function removeChar(id) {
