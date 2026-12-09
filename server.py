@@ -69,6 +69,7 @@ PNG_PREFIX = "data:image/png;base64,"
 ID_CHARS = set("0123456789abcdef")
 LIFE_MS = 30 * 60 * 1000             # 캐릭터 하나가 있는 시간: 30분 (11/5 결정)
 SPEED_MAX = 120
+CODE_HINT = "서버 창에 나온 칠판 코드를 넣어 주세요"  # 관리자 화면에서 코드가 틀렸을 때 안내 (12/9)
 DEFAULT_SPEED = 30                   # 서버를 켜면 이 속도 (시연용: 30분 → 1분, 12/9). 보통 속도로 쓰려면 1
 
 # AI 색칠 켜기/끄기 (12/5). 직원 화면 /wall?ai=off · /wall?ai=on 으로 바꾼다. 서버를 다시 켜면 켜짐
@@ -461,7 +462,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self.code_ok(data):
                     print("  → AI 색칠 켜기/끄기 막음 (칠판 코드가 맞지 않음)")
                     return self.send_error_json(
-                        HTTPStatus.FORBIDDEN, "AI 색칠을 바꾸지 못했어요: 칠판 코드가 맞지 않아요")
+                        HTTPStatus.FORBIDDEN, "AI 색칠을 바꾸지 못했어요: 칠판 코드가 맞지 않아요. " + CODE_HINT)
                 with lock:
                     changed = data["ai"] != ai_enabled
                     ai_enabled = data["ai"]
@@ -475,7 +476,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not self.code_ok(data):
                 print("  → 시계 속도 바꾸기 막음 (칠판 코드가 맞지 않음)")
                 return self.send_error_json(
-                    HTTPStatus.FORBIDDEN, "시계 속도를 바꾸지 못했어요: 칠판 코드가 맞지 않아요")
+                    HTTPStatus.FORBIDDEN, "시계 속도를 바꾸지 못했어요: 칠판 코드가 맞지 않아요. " + CODE_HINT)
             with lock:
                 changed = new_speed != speed
                 set_speed(float(new_speed))
@@ -641,7 +642,7 @@ class Handler(SimpleHTTPRequestHandler):
         data = self.read_json()
         if not self.code_ok(data):
             print("  → 호출 막음 (칠판 코드가 맞지 않음)")
-            return self.send_error_json(HTTPStatus.FORBIDDEN, "호출하지 못했어요: 칠판 코드가 맞지 않아요")
+            return self.send_error_json(HTTPStatus.FORBIDDEN, "호출하지 못했어요: 칠판 코드가 맞지 않아요. " + CODE_HINT)
         called = data.get("called") if isinstance(data, dict) else None
         if not isinstance(called, bool):
             return self.send_error_json(HTTPStatus.BAD_REQUEST, "called는 true/false")
@@ -668,7 +669,7 @@ class Handler(SimpleHTTPRequestHandler):
         # 입장 처리도 이 PC이거나 칠판 코드가 맞을 때만 (12/8). 코드는 { code } 본문으로
         if not self.code_ok(self.read_json()):
             print("  → 입장 처리 막음 (칠판 코드가 맞지 않음)")
-            return self.send_error_json(HTTPStatus.FORBIDDEN, "입장 처리를 못 했어요: 칠판 코드가 맞지 않아요")
+            return self.send_error_json(HTTPStatus.FORBIDDEN, "입장 처리를 못 했어요: 칠판 코드가 맞지 않아요. " + CODE_HINT)
         with lock:
             gone = drawings.pop(target, None)
             if gone:
@@ -729,7 +730,7 @@ def main():
         print(" 와이파이 주소를 찾지 못했어요. 와이파이에 연결됐는지 확인해 주세요.")
     for ip in addrs:
         print(" 칠판(아이패드)에서 열 주소:  http://%s:%d/?code=%s" % (ip, port, BOARD_CODE))
-        print("   (직원용 입장 처리 화면:   http://%s:%d/wall)" % (ip, port))
+        print(" 관리자 화면(직원용):         http://%s:%d/wall?code=%s" % (ip, port, BOARD_CODE))
         print("-" * 60)
     if len(addrs) > 1:
         print(" 주소가 여러 개면 와이파이 주소(보통 192.168.로 시작)를 쓰세요.")

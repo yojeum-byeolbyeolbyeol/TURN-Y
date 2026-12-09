@@ -282,6 +282,7 @@
     border-radius: 10px;
   }
   #aiToggle { background: #1e88e5; color: #fff; }
+  #codeInput.wrong { border: 2px solid #c62828; background: #ffebee; } /* 칠판 코드가 틀렸을 때 */
   #staffPanel .speeds { display: flex; gap: 6px; }
   #staffPanel .speeds button { min-width: 56px; padding: 0 8px; background: #eee; }
   #staffPanel .speeds button.on { background: #e3f2fd; outline: 3px solid #1e88e5; } /* 지금 속도 */
@@ -453,6 +454,7 @@
   let serverAi = false;
   let settingError = ''; // AI 켜기/끄기·시계 속도(주소의 ?ai·?speed)가 막혔을 때 그 이유
   const BOARD_CODE = params.get('code') || ''; // 칠판 코드 (서버 창에 나온 칠판 주소에 붙어 있다)
+  const CODE_KEY = 'turny.boardCode';           // 관리자 화면이 이 브라우저에 기억해 두는 칠판 코드 (localStorage)
   const AI_WAIT_MS = 20000;   // 서버는 15초에 끊는다. 화면은 넉넉히 20초
   const AI_INPUT_MAX = 1024;  // 보내는 정사각형 그림 최대 크기(px). Gemini 결과도 1024px
   const AI_BG_TOL = 60;       // 가장자리 배경색과 R·G·B 차이의 합이 이만큼 안이면 배경으로 보고 투명하게
@@ -463,7 +465,17 @@
     $('pad').hidden = true;
     $('tray').hidden = true;
     $('staffPanel').hidden = !SERVER_ON; // 순번 목록·설정칸은 서버와 연결될 때만 (12/8)
-    $('codeInput').value = BOARD_CODE;
+    // 칠판 코드 (12/9): 이 브라우저에 기억해서 새로고침해도 다시 안 넣어도 되게. 주소의 &code=가 있으면 그것을 쓰고 기억한다
+    const saved = (() => { try { return localStorage.getItem(CODE_KEY) || ''; } catch (e) { return ''; } })();
+    $('codeInput').value = BOARD_CODE || saved;
+    if (BOARD_CODE) saveStaffCode(BOARD_CODE);
+    $('codeInput').addEventListener('input', () => {
+      saveStaffCode($('codeInput').value.trim());
+      $('codeInput').classList.remove('wrong');
+    });
+  }
+  function saveStaffCode(code) {
+    try { if (code) localStorage.setItem(CODE_KEY, code); else localStorage.removeItem(CODE_KEY); } catch (e) { /* 저장 못 하면 이번만 */ }
   }
   // 왼쪽 아래 작은 표시: 빠르게 보기 N배 (서버 시계 속도) / 미리보기 모드
   function renderBadge() {
@@ -1741,10 +1753,13 @@
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        showStaffError((data && data.error) || `${failText} (HTTP ${res.status})`);
+        // 403 = 칠판 코드가 틀림 → 코드 입력칸을 빨갛게 하고 커서를 둔다
+        showStaffError((data && data.error) || (res.status === 403 ? `${failText}: 서버 창에 나온 칠판 코드를 넣어 주세요` : `${failText} (HTTP ${res.status})`));
+        if (res.status === 403) { $('codeInput').classList.add('wrong'); $('codeInput').focus(); }
         return { ok: false, data };
       }
       showStaffError('');
+      $('codeInput').classList.remove('wrong');
       return { ok: true, data };
     } catch (err) {
       showStaffError(`${failText}. PC 서버를 확인해 주세요`);
@@ -2020,7 +2035,7 @@
     // 없으면 아무것도 보내지 않아서, 어느 화면을 새로고침하거나 먼저 열어도 속도가 그대로다
     // AI 색칠 켜기/끄기는 직원 화면 주소에서만 바꾼다 (&ai=on / &ai=off). 서버가 기억해서 모든 화면에 적용
     // 이 PC이거나 칠판 코드(&code=)가 맞을 때만 바뀐다 (12/6). 막히면 이유를 안내 글에 남긴다
-    const setting = isStaff ? (urlAi === null ? null : { ai: urlAi, code: BOARD_CODE })
+    const setting = isStaff ? (urlAi === null ? null : { ai: urlAi, code: staffCode() }) // 기억해 둔 코드도
       : urlSpeed === null ? null : { speed: urlSpeed, code: BOARD_CODE };
     const ready = !setting ? Promise.resolve()
       : fetch('/api/settings', {
