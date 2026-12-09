@@ -18,17 +18,18 @@
 - 펜 번호(bell) = 진동벨 구별용 (11/5 결정: 펜 하나 = 진동벨 하나). 칠판 화면이 bell에 펜 번호를 담아 보낸다.
   같은 펜 번호의 예전 캐릭터는 새 캐릭터로 바꾼다 (같은 펜으로 다시 그림 = 같은 아이 → 순번도 그대로).
   번호 없이 오면 1~20 중 비어 있는 번호를 순서대로 붙인다 (예비 기능).
-- 캐릭터 하나는 30분 동안 있다 (11/5 결정). 순번을 받은 시각(bornAt, 12/3)부터 재고, 같은 펜으로 다시
-  그려도 시간은 이어서 간다. 30분이 지나면 서버가 지운다 (모든 화면에서 사라진다).
-- 시계는 '속도'를 곱해서 간다. 칠판 주소에 ?speed=10 을 붙여 열면 10배 빠르게 (시연용).
-  속도를 바꿔도 이미 지난 시간은 그대로다.
+- 캐릭터 하나는 30분 동안 있다 (11/5 결정). 캐릭터가 된 순간(서버가 받은 순간, bornAt, 12/9)부터 재고
+  (그리는 동안은 시간이 가지 않음), 같은 펜으로 다시 그려도 시간은 이어서 간다. 30분이 지나면 서버가 지운다.
+- 시계는 '속도'를 곱해서 간다. 서버를 켜면 DEFAULT_SPEED(60배, 30분 → 30초, 시연용)로 시작한다 (12/9).
+  칠판·직원 화면은 이 시계 하나만 따른다. 속도는 직원 화면 [1배][10배][60배] 또는 칠판 주소 ?speed=N으로
+  바꾸고, 이 PC이거나 칠판 코드가 맞을 때만 바뀐다. 속도를 바꿔도 이미 지난 시간은 그대로다.
 
 주소
   /                칠판 화면: 그리는 화면 = 대기 화면 (app/index.html)
   /wall            직원 화면: 보기 + 캐릭터 2초 길게 눌러 입장 처리 (app/index.html?staff=1)
 API (화면들이 쓴다)
   POST   /api/ticket           → { ticket, at } 순번 하나 받기 (at = 받은 시각, 서버 시계)
-  POST   /api/drawings         { id?, bell?, ticket?, ticketAt?, kind, image, sentAt } → { id, bell, ticket, bornAt }
+  POST   /api/drawings         { id?, bell?, ticket?, kind, image, sentAt } → { id, bell, ticket, bornAt }
                                id를 같이 보내면, 같은 id로 다시 보내도 한 번만 들어간다
   GET    /api/state?since=N    { boot, seq, vnow, speed, ai, ids, items, gone, bells, called } — items는 N보다 새 그림만,
                                bells는 지금 사용 중인 펜 번호들 (캐릭터가 화면에 있는 펜),
@@ -37,7 +38,7 @@ API (화면들이 쓴다)
   POST   /api/drawings/<id>/call   { called: true|false, code? } 호출 / 호출 취소 — 이 PC이거나 칠판 코드 (12/8)
                                called는 /api/state의 called { id: 호출한 시각 }으로 모든 화면에 알린다
   POST   /api/clear            { code? } 전부 삭제 — 이 PC이거나 칠판 코드가 맞을 때만
-  POST   /api/settings         { speed } — 시계 속도 (1~120배) / { ai: true|false, code? } — AI 색칠 켜기/끄기 (이 PC이거나 칠판 코드)
+  POST   /api/settings         { speed, code? } — 시계 속도 (1~120배, 이 PC이거나 칠판 코드) / { ai: true|false, code? } — AI 색칠 켜기/끄기 (이 PC이거나 칠판 코드)
   POST   /api/colorize         { id, code, image: PNG, label? } → { image, ms, model, text } — AI 색칠
                                칠판 코드 + 그림당 한 번 + 1분·하루 한도. 이 PC의 시험 페이지는 code·id 없이도 됨
   POST   /api/drawings/<id>/image  { code, image } — AI 색칠 그림으로 바꿈 (rev가 올라가서 다른 화면도 바뀜)
@@ -68,6 +69,7 @@ PNG_PREFIX = "data:image/png;base64,"
 ID_CHARS = set("0123456789abcdef")
 LIFE_MS = 30 * 60 * 1000             # 캐릭터 하나가 있는 시간: 30분 (11/5 결정)
 SPEED_MAX = 120
+DEFAULT_SPEED = 60                   # 서버를 켜면 이 속도 (시연용: 30분 → 30초, 12/9). 보통 속도로 쓰려면 1
 
 # AI 색칠 켜기/끄기 (12/5). 직원 화면 /wall?ai=off · /wall?ai=on 으로 바꾼다. 서버를 다시 켜면 켜짐
 ai_enabled = True
@@ -84,12 +86,11 @@ drawings = {}                        # id → { id, bell, ticket, kind, image, s
 
 # ---- 순번(대기 번호, 12/3 멘토링: 가장 중요한 기능) ----
 TICKET_MAX = 9999
-TICKET_EARLY_MAX_MS = 10 * 60 * 1000  # 순번 받은 뒤 그리는 시간은 30분에 최대 10분까지만 넣는다 (빠르게 보기에서 바로 사라지지 않게)
 next_ticket = 1
 ticket_day = time.strftime("%Y-%m-%d")  # 이 날짜의 순번. 날짜가 바뀌고 기다리는 캐릭터가 없으면 1부터
 
 # ---- 시계: 진짜 시간 × 속도. 속도를 바꾸는 순간을 기준점으로 다시 잡아서, 지난 시간이 튀지 않게 한다 ----
-speed = 1.0
+speed = float(DEFAULT_SPEED)
 clock_real = time.time() * 1000      # 기준점 (진짜 시각, ms)
 clock_virtual = clock_real           # 기준점에서의 시계 시각 (ms)
 
@@ -97,6 +98,12 @@ clock_virtual = clock_real           # 기준점에서의 시계 시각 (ms)
 def vnow():
     """지금 시계 시각(ms). lock 안에서 부른다"""
     return clock_virtual + (time.time() * 1000 - clock_real) * speed
+
+
+def speed_text():
+    if speed == 1:
+        return "시계 속도 1배 (보통)"
+    return "시계 속도 %g배 (30분 → %s, 시연용)" % (speed, ("%g초" % (1800 / speed)) if 1800 / speed < 60 else ("%g분" % round(30 / speed, 1)))
 
 
 def set_speed(new_speed):
@@ -462,13 +469,18 @@ class Handler(SimpleHTTPRequestHandler):
                     print("  → AI 색칠: %s" % ai_state())
                 return self.send_json({"ai": ai_enabled})
             new_speed = data.get("speed") if isinstance(data, dict) else None
-            if not isinstance(new_speed, (int, float)) or not 1 <= new_speed <= SPEED_MAX:
+            if isinstance(new_speed, bool) or not isinstance(new_speed, (int, float)) or not 1 <= new_speed <= SPEED_MAX:
                 return self.send_error_json(HTTPStatus.BAD_REQUEST, "speed는 1~%d" % SPEED_MAX)
+            # 어느 화면을 새로고침해도 속도가 바뀌지 않게: 이 PC이거나 칠판 코드가 맞을 때만 (12/9)
+            if not self.code_ok(data):
+                print("  → 시계 속도 바꾸기 막음 (칠판 코드가 맞지 않음)")
+                return self.send_error_json(
+                    HTTPStatus.FORBIDDEN, "시계 속도를 바꾸지 못했어요: 칠판 코드가 맞지 않아요")
             with lock:
                 changed = new_speed != speed
                 set_speed(float(new_speed))
             if changed:
-                print("  → 시계 속도 %g배%s" % (new_speed, " (시연용 빠르게 보기)" if new_speed > 1 else ""))
+                print("  → %s" % speed_text())
             return self.send_json({"speed": new_speed})
         self.send_error_json(HTTPStatus.NOT_FOUND, "없는 주소")
 
@@ -480,11 +492,8 @@ class Handler(SimpleHTTPRequestHandler):
         client_id = data.get("id")
         bell = data.get("bell")
         ticket = data.get("ticket")
-        ticket_at = data.get("ticketAt")
         if not (isinstance(ticket, int) and not isinstance(ticket, bool) and 1 <= ticket <= TICKET_MAX):
             ticket = None
-        if isinstance(ticket_at, bool) or not isinstance(ticket_at, (int, float)):
-            ticket_at = None
         kind = data.get("kind")
         image = data.get("image")
         sent_at = data.get("sentAt")
@@ -508,8 +517,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"id": same["id"], "bell": same["bell"], "ticket": same["ticket"],
                                        "bornAt": same["bornAt"]})
             now = vnow()
-            # 30분은 순번을 받은 시각부터 (12/3). 그리는 시간은 최대 10분까지만 넣고, 앞날은 안 받는다
-            born_at = now if ticket_at is None else min(now, max(ticket_at, now - TICKET_EARLY_MAX_MS))
+            # 30분(대기 시간)은 캐릭터가 된 순간부터 (12/9: 그리는 동안은 시간이 가지 않는다). 순번은 펜이 처음 닿은 순간 그대로
+            born_at = now
             colorize_count = 0
             old_ticket = None
             if bell is None:
@@ -725,7 +734,7 @@ def main():
     if len(addrs) > 1:
         print(" 주소가 여러 개면 와이파이 주소(보통 192.168.로 시작)를 쓰세요.")
     print(" 이 PC에서 바로 보기:  http://localhost:%d" % port)
-    print(" 시연용 빠르게 보기(10배, 30분 → 3분):  칠판 주소 끝에 /?speed=10")
+    print(" %s · 바꾸기: 직원 화면 설정칸 [1배][10배][60배] (DEFAULT_SPEED는 server.py 위쪽)" % speed_text())
     print(" 처음 켤 때 'Windows 방화벽' 창이 뜨면 [허용]을 눌러 주세요.")
     print(" 그림은 메모리에만 있어요. 이 창을 닫으면 모두 사라져요.")
     print(" 순번은 1부터 시작해요. 서버를 다시 켜거나, 날짜가 바뀐 뒤 기다리는 아이가 없으면 1부터 다시.")
