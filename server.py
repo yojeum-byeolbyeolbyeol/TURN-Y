@@ -126,9 +126,9 @@ def mark_gone(drawing_id, why):
 
 
 def expire_old():
-    """30분이 지난 캐릭터를 지운다. lock 안에서 부른다"""
+    """30분이 지난 캐릭터를 지운다. 호출 중이면 [입장] 전까지 남긴다 (12/9). lock 안에서 부른다"""
     v = vnow()
-    for k in [k for k, d in drawings.items() if v - d["bornAt"] >= LIFE_MS]:
+    for k in [k for k, d in drawings.items() if v - d["bornAt"] >= LIFE_MS and not d.get("calledAt")]:
         print("  → %s 30분이 지나 사라짐" % who(drawings[k]))
         del drawings[k]
         mark_gone(k, "expire")
