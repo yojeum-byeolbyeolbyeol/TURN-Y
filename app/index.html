@@ -338,7 +338,7 @@
   <div class="box">
     <div class="line">AI 색칠 <b id="aiState">…</b> <button type="button" id="aiToggle">끄기</button></div>
     <div class="line">시계 <b id="speedState">…</b>
-      <span class="speeds" role="group" aria-label="시계 속도"><button type="button" data-speed="1">1배</button><button type="button" data-speed="10">10배</button><button type="button" data-speed="60">60배</button></span></div>
+      <span class="speeds" role="group" aria-label="시계 속도"><button type="button" data-speed="1">1배</button><button type="button" data-speed="10">10배</button><button type="button" data-speed="30">30배</button></span></div>
     <div class="line"><label for="codeInput">칠판 코드</label> <input id="codeInput" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="서버 창"></div>
     <div class="line">
       <button type="button" class="notyet" disabled>펜 개수 설정<small>준비 중</small></button>
@@ -440,7 +440,7 @@
   const isPreview = params.get('preview') === '1';
   const isStaff = params.get('staff') === '1';          // 직원 화면 (/wall)
   const showDev = isPreview || params.get('dev') === '1';
-  // 시계 속도 (12/9): 서버 시계 하나만 따른다 (서버 기본 60배). 주소의 ?speed=N은 서버 속도를 바꾸자는 뜻 (이 PC·칠판 코드일 때만).
+  // 시계 속도 (12/9): 서버 시계 하나만 따른다 (서버 기본 30배). 주소의 ?speed=N은 서버 속도를 바꾸자는 뜻 (이 PC·칠판 코드일 때만).
   // 서버 없이 열면 ?speed를 따르고, 없으면 1배
   const urlSpeed = params.has('speed') ? Math.min(120, Math.max(1, Number(params.get('speed')) || 1)) : null;
   const $ = (id) => document.getElementById(id);
@@ -1536,7 +1536,7 @@
     ], { duration: POP_MS, delay, fill: 'backwards' }); // 차례를 기다리는 동안은 예전 크기로 보인다
     anim.onfinish = anim.oncancel = () => { c.el.style.zIndex = ''; };
   }
-  setInterval(updateStages, 100); // 0.1초마다 (60배면 0.1초 = 6초라서, 칠판·직원 화면이 거의 같은 순간에 바뀐다)
+  setInterval(updateStages, 100); // 0.1초마다 (30배면 0.1초 = 3초라서, 칠판·직원 화면이 거의 같은 순간에 바뀐다)
 
   // 입장 처리·30분 끝: 지금 자리에서 화면 오른쪽(문 쪽) 밖으로 천천히 걸어 나가며 흐려진다.
   // 30분 끝·입장 처리 모두 같은 모습. 서버도 같은 때 지운다. 앞사람이 나가면 다음 순번이 곧 차례 칸으로 들어온다.
@@ -1852,7 +1852,7 @@
       const { ok, data } = await staffSend('/api/settings', 'POST', { ai: !serverAi }, 'AI 색칠을 바꾸지 못했어요');
       if (ok && data && typeof data.ai === 'boolean') { serverAi = data.ai; settingError = ''; renderStatus(); renderStaffList(); }
     });
-    // 시계 속도 [1배][10배][60배] (12/9, 칠판 코드 필요, 이 PC는 없어도 됨). 모든 화면이 서버 시계를 따라 같이 바뀐다
+    // 시계 속도 [1배][10배][30배] (12/9, 칠판 코드 필요, 이 PC는 없어도 됨). 모든 화면이 서버 시계를 따라 같이 바뀐다
     $('staffPanel').addEventListener('click', async (e) => {
       const b = e.target.closest('[data-speed]');
       if (!b) return;
@@ -1860,7 +1860,7 @@
       const { ok } = await staffSend('/api/settings', 'POST', { speed: sp }, '시계 속도를 바꾸지 못했어요');
       if (ok) { clock = { v: vnow(), at: Date.now(), speed: sp }; renderBadge(); renderStatus(); renderStaffList(); }
     });
-    setInterval(renderStaffList, 1000); // 기다린 시간 (서버 시계라서 60배면 1초에 1분씩)
+    setInterval(renderStaffList, 1000); // 기다린 시간 (서버 시계라서 30배면 2초에 1분씩)
   }
   function ask(text, yesLabel, noLabel) {
     $('dialogText').textContent = text;
@@ -2016,7 +2016,7 @@
   resizePad();
   renderStatus();
   if (SERVER_ON) {
-    // 시계 속도는 서버가 정한다 (기본 60배). 칠판 주소에 ?speed=N이 있을 때만 바꾸자고 보낸다 (칠판 코드 같이, 12/9).
+    // 시계 속도는 서버가 정한다 (기본 30배). 칠판 주소에 ?speed=N이 있을 때만 바꾸자고 보낸다 (칠판 코드 같이, 12/9).
     // 없으면 아무것도 보내지 않아서, 어느 화면을 새로고침하거나 먼저 열어도 속도가 그대로다
     // AI 색칠 켜기/끄기는 직원 화면 주소에서만 바꾼다 (&ai=on / &ai=off). 서버가 기억해서 모든 화면에 적용
     // 이 PC이거나 칠판 코드(&code=)가 맞을 때만 바뀐다 (12/6). 막히면 이유를 안내 글에 남긴다
