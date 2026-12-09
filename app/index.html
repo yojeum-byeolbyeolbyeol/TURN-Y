@@ -84,8 +84,8 @@
   }
   .bell {
     position: absolute;
-    left: 0;
-    top: 0;
+    left: 3px;   /* 흰 테두리(3px)까지 캐릭터 네모 안에 (12/9: 옆 그림 위에 안 올라가게) */
+    top: 3px;
     min-width: 1.5em;
     padding: 0.05em 0.35em;
     border-radius: 999px;
@@ -1261,7 +1261,7 @@
     const k = c.lineIndex || 0;
     if (c.lineKind === 'line') { // 가로 줄: 칸 오른쪽부터, 왼쪽에서 순번 순서
       const A = W - x0 - gap * 2;
-      size = Math.min(size, Math.floor(A / n)); // 줄에 다 들어가게
+      size = Math.min(size, Math.floor(A / n) - Math.round(H * CHAR_GAP)); // 줄에 다 들어가게 (사이 여백도 남김, 12/9)
       const x = x0 + gap + A * (k + 0.5) / n - size / 2;
       return { x, y: gap, size };
     }
@@ -1291,12 +1291,14 @@
     return { x, y, size };
   }
   // 피해야 할 네모: 다른 돌아다니는 캐릭터의 도착 자리 + 아직 걷는 중이면 출발 자리
+  // + 줄·곧 차례 칸·호출 자리에 선(서러 가는) 캐릭터의 자리 (12/9: 예전엔 줄을 빼서 위쪽 줄에서 겹쳤다)
   function obstaclesFor(c) {
     const now = performance.now();
     const list = [];
     for (const o of chars.values()) {
-      if (o.lineKind === 'door' && o !== c && !o.gone) { list.push(rectOf(o)); continue; } // 호출된 캐릭터 자리는 피한다
-      if (o === c || o.gone || o.lineKind) continue; // 줄·곧 차례 칸에 선 캐릭터는 빼고
+      if (o === c || o.gone) continue;
+      if (o.lineKind) { list.push(rectOf(o)); continue; }
+      if (o.spawnHold) continue; // 막 그린 캐릭터는 스스로 빈자리를 찾는다 (createChar)
       const size = sizeOf(o);
       list.push(rectAt(o.spot, size));
       if (o.fromSpot && now < o.walkEnd) list.push(rectAt(o.fromSpot, size));
@@ -1451,6 +1453,17 @@
         if (moved || how === 'resize' || rectOf(c).size !== c.placedSize) place(c, how);
       });
     }
+    settleWanderers();
+  }
+  // 겹침 풀기 (12/9): 줄·칸·호출 자리가 새로 생기거나 누가 커진 뒤, 돌아다니는 캐릭터가
+  // 다른 캐릭터(줄·칸·호출 자리 포함)와 겹치면 가장 가까운 빈자리로 걸어간다. 순번 순서로 하나씩
+  function settleWanderers() {
+    const free = [...chars.values()].filter((c) => !c.gone && !c.lineKind && !c.spawnHold).sort(byTicket);
+    for (const c of free) {
+      if (overlapScore(c, c.spot) === 0) continue;
+      const s = nearestFreeSpot(c);
+      if (s !== c.spot) walkTo(c, s);
+    }
   }
   function relayoutAll(except) {
     layoutLine('resize');
@@ -1468,6 +1481,7 @@
   function updateStages() {
     const v = vnow();
     let lineChanged = false;
+    let grew = false;
     for (const c of [...chars.values()]) {
       if (c.gone) continue;
       const age = v - c.bornAt;
@@ -1476,6 +1490,7 @@
       if (st !== c.stage) {
         const before = c.stage;
         c.stage = st;
+        grew = true;
         c.el.dataset.stage = st;
         if (st === 2 || c.lineKind) lineChanged = true; // 가로 줄에 서거나, 칸·줄 안에서 '쑥' 커진다 (layoutLine)
         else if (before >= 0) wander(c);    // 보통이 되면 걸어가며 '쑥' 커지고 줄 근처로
@@ -1483,6 +1498,7 @@
       }
     }
     if (lineChanged) layoutLine('walk');
+    else if (grew) settleWanderers(); // 커진 뒤에도 자리 다시 확인
   }
   setInterval(updateStages, 500);
 
@@ -1543,7 +1559,7 @@
       stage: Number.isFinite(opts.bornAt) ? Math.max(0, stageOf(vnow() - opts.bornAt)) : 0, // 크기 단계 (다른 화면에서 온 오래된 캐릭터는 처음부터 그 크기로)
       lineKind: null,     // 'door' 호출됨(문 쪽) / 'soon' 곧 차례 칸 / 'line' 위쪽 가로 줄 / null 돌아다님 (layoutLine)
       calledAt: null,     // 호출한 시각 (서버의 called, 12/8)
-      spawnHold: !!opts.center, // 막 그린 캐릭터: 그린 자리에서 나타난 뒤 0.4초 뒤에 움직인다
+      spawnHold: true, // 자리를 정하는 중 (막 그린 캐릭터는 그린 자리에서 나타난 뒤 0.4초 뒤에 움직인다)
       prevFrames: null,   // AI 색칠 그림으로 바꾸는 중이면 예전 장면들
       swapStart: 0,
       kind: MOTION_KIND,
