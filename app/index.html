@@ -253,7 +253,7 @@
     .char.called .inner { animation-duration: calc(var(--call-ms, 600ms) * 2); } /* 동작 줄이기: 같은 모양을 천천히 */
   }
 
-  /* ===== 직원 화면 오른쪽: 설정칸 + 순번 목록 (12/8) ===== */
+  /* ===== 직원 화면 오른쪽: 순번 목록 (12/8. 설정칸은 12/9에 뺐다: 속도·AI 색칠은 서버에서 고정) ===== */
   #staffPanel {
     position: absolute;
     top: 0;
@@ -270,27 +270,7 @@
     font-size: 16px;
   }
   #staffPanel h2 { font-size: 16px; margin: 4px 0 8px; color: #555; }
-  #staffPanel .box { background: #fff; border-radius: 12px; padding: 10px; margin-bottom: 12px; }
-  #staffPanel .line { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
   #staffPanel button { min-height: 48px; min-width: 64px; padding: 0 12px; border-radius: 12px; font-size: 17px; font-weight: 700; }
-  #staffPanel input {
-    -webkit-user-select: text;
-    user-select: text;
-    height: 44px;
-    width: 110px;
-    font: inherit;
-    font-size: 18px;
-    padding: 0 10px;
-    border: 1px solid #bbb;
-    border-radius: 10px;
-  }
-  #aiToggle { background: #1e88e5; color: #fff; }
-  #codeInput.wrong { border: 2px solid #c62828; background: #ffebee; } /* 칠판 코드가 틀렸을 때 */
-  #staffPanel .speeds { display: flex; gap: 6px; }
-  #staffPanel .speeds button { min-width: 56px; padding: 0 8px; background: #eee; }
-  #staffPanel .speeds button.on { background: #e3f2fd; outline: 3px solid #1e88e5; } /* 지금 속도 */
-  #staffPanel .notyet { background: #e0e0e0; color: #8a8a8a; cursor: default; font-weight: 400; }
-  #staffPanel .notyet small { display: block; font-size: 12px; }
   #staffError { color: #c62828; font-weight: 700; margin: 0 0 10px; }
   #queueList { list-style: none; margin: 0; padding: 0; }
   #queueList li {
@@ -338,17 +318,6 @@
 <div id="toast" hidden></div>
 <div id="previewBadge" hidden></div>
 <aside id="staffPanel" hidden aria-label="관리자 화면">
-  <h2>설정</h2>
-  <div class="box">
-    <div class="line">AI 색칠 <b id="aiState">…</b> <button type="button" id="aiToggle">끄기</button></div>
-    <div class="line">시계 <b id="speedState">…</b>
-      <span class="speeds" role="group" aria-label="시계 속도"><button type="button" data-speed="1">1배</button><button type="button" data-speed="10">10배</button><button type="button" data-speed="30">30배</button></span></div>
-    <div class="line"><label for="codeInput">칠판 코드</label> <input id="codeInput" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="서버 창"></div>
-    <div class="line">
-      <button type="button" class="notyet" disabled>펜 개수 설정<small>준비 중</small></button>
-      <button type="button" class="notyet" disabled>기기·펜-환자 연결<small>준비 중</small></button>
-    </div>
-  </div>
   <p id="staffError" hidden></p>
   <h2>순번 목록 <span id="queueCount"></span></h2>
   <ol id="queueList"></ol>
@@ -457,10 +426,9 @@
   // ===== AI 색칠 (11/24): 캐릭터는 바로 나오고, 서버가 Gemini로 색칠한 그림이 오면 바꿔 끼운다 =====
   // 칠판 화면에서만 보낸다 (직원 화면은 바뀐 그림을 받기만). 서버 없이 열면 하지 않는다
   const AI_ON = SERVER_ON && !isStaff;
-  // AI 색칠 켜기/끄기: 직원 화면 주소 &ai=on / &ai=off 로 바꾸고 서버가 기억한다 (12/5). 서버 답을 받기 전에는 꺼진 것으로 본다
-  const urlAi = params.get('ai') === 'on' ? true : params.get('ai') === 'off' ? false : null;
+  // AI 색칠 켜짐/꺼짐: 서버가 .env의 AI_COLORIZE로 정한다 (12/9, 화면에서는 못 바꿈). 서버 답을 받기 전에는 꺼진 것으로 본다
   let serverAi = false;
-  let settingError = ''; // AI 켜기/끄기·시계 속도(주소의 ?ai·?speed)가 막혔을 때 그 이유
+  let settingError = ''; // 칠판 주소의 ?speed가 막혔을 때 그 이유
   const BOARD_CODE = params.get('code') || ''; // 칠판 코드 (서버 창에 나온 칠판 주소에 붙어 있다)
   const CODE_KEY = 'turny.boardCode';           // 관리자 화면이 이 브라우저에 기억해 두는 칠판 코드 (localStorage)
   const AI_WAIT_MS = 20000;   // 서버는 15초에 끊는다. 화면은 넉넉히 20초
@@ -472,18 +440,9 @@
     document.body.classList.add('staff');
     $('pad').hidden = true;
     $('tray').hidden = true;
-    $('staffPanel').hidden = !SERVER_ON; // 순번 목록·설정칸은 서버와 연결될 때만 (12/8)
-    // 칠판 코드 (12/9): 이 브라우저에 기억해서 새로고침해도 다시 안 넣어도 되게. 주소의 &code=가 있으면 그것을 쓰고 기억한다
-    const saved = (() => { try { return localStorage.getItem(CODE_KEY) || ''; } catch (e) { return ''; } })();
-    $('codeInput').value = BOARD_CODE || saved;
-    if (BOARD_CODE) saveStaffCode(BOARD_CODE);
-    $('codeInput').addEventListener('input', () => {
-      saveStaffCode($('codeInput').value.trim());
-      $('codeInput').classList.remove('wrong');
-    });
-  }
-  function saveStaffCode(code) {
-    try { if (code) localStorage.setItem(CODE_KEY, code); else localStorage.removeItem(CODE_KEY); } catch (e) { /* 저장 못 하면 이번만 */ }
+    $('staffPanel').hidden = !SERVER_ON; // 순번 목록은 서버와 연결될 때만 (12/8)
+    // 칠판 코드 (12/9): 주소의 ?code=를 이 브라우저에 기억해서, 다음에 코드 없이 열어도 되게 (입력칸은 없음)
+    if (BOARD_CODE) { try { localStorage.setItem(CODE_KEY, BOARD_CODE); } catch (e) { /* 저장 못 하면 이번만 */ } }
   }
   // 왼쪽 아래 작은 표시: 빠르게 보기 N배 (서버 시계 속도) / 미리보기 모드
   function renderBadge() {
@@ -1756,7 +1715,10 @@
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) c.el.addEventListener(type, cancel);
   }
   // ===== 직원 화면: 호출·입장 (12/8). 이 PC이거나 칠판 코드가 맞을 때만. 막히면 목록 위에 이유를 빨갛게 =====
-  const staffCode = () => ($('codeInput').value || '').trim() || BOARD_CODE;
+  // 관리자 화면 칠판 코드: 주소의 ?code=, 없으면 이 브라우저에 기억해 둔 코드 (12/9)
+  const STAFF_CODE = BOARD_CODE || (() => { try { return localStorage.getItem(CODE_KEY) || ''; } catch (e) { return ''; } })();
+  const staffCode = () => STAFF_CODE;
+  const STAFF_CODE_HINT = '관리자 화면은 서버 PC에서 localhost로 열거나, 주소 끝에 ?code=칠판코드를 붙여 주세요';
   function showStaffError(text) {
     $('staffError').textContent = text || '';
     $('staffError').hidden = !text;
@@ -1771,13 +1733,11 @@
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        // 403 = 칠판 코드가 틀림 → 코드 입력칸을 빨갛게 하고 커서를 둔다
-        showStaffError((data && data.error) || (res.status === 403 ? `${failText}: 서버 창에 나온 칠판 코드를 넣어 주세요` : `${failText} (HTTP ${res.status})`));
-        if (res.status === 403) { $('codeInput').classList.add('wrong'); $('codeInput').focus(); }
+        // 403 = 이 PC도 아니고 칠판 코드도 틀림 → 여는 방법 안내
+        showStaffError(res.status === 403 ? STAFF_CODE_HINT : (data && data.error) || `${failText} (HTTP ${res.status})`);
         return { ok: false, data };
       }
       showStaffError('');
-      $('codeInput').classList.remove('wrong');
       return { ok: true, data };
     } catch (err) {
       showStaffError(`${failText}. PC 서버를 확인해 주세요`);
@@ -1883,15 +1843,6 @@
     });
     $('queueEmpty').hidden = list.length > 0;
     $('queueCount').textContent = list.length ? `(${list.length}명)` : '';
-    $('aiState').textContent = serverAi ? '켜짐' : '꺼짐';
-    $('aiToggle').textContent = serverAi ? '끄기' : '켜기';
-    $('speedState').textContent = speedText(clock.speed);
-    for (const b of document.querySelectorAll('#staffPanel [data-speed]')) b.classList.toggle('on', Number(b.dataset.speed) === clock.speed);
-  }
-  function speedText(sp) {
-    if (sp === 1) return '1배 (보통)';
-    const sec = 1800 / sp;
-    return `${sp}배 (30분 → ${sec < 60 ? Math.round(sec) + '초' : Math.round(sec / 6) / 10 + '분'})`;
   }
   if (isStaff && SERVER_ON) {
     $('queueList').addEventListener('click', (e) => {
@@ -1903,19 +1854,6 @@
       if (b.dataset.act === 'call') setCalled(id, true);
       else if (b.dataset.act === 'uncall') setCalled(id, false);
       else if (b.dataset.act === 'enter') askEnter(c);
-    });
-    // AI 색칠 켜기/끄기 (칠판 코드 필요, 이 PC는 없어도 됨)
-    $('aiToggle').addEventListener('click', async () => {
-      const { ok, data } = await staffSend('/api/settings', 'POST', { ai: !serverAi }, 'AI 색칠을 바꾸지 못했어요');
-      if (ok && data && typeof data.ai === 'boolean') { serverAi = data.ai; settingError = ''; renderStatus(); renderStaffList(); }
-    });
-    // 시계 속도 [1배][10배][30배] (12/9, 칠판 코드 필요, 이 PC는 없어도 됨). 모든 화면이 서버 시계를 따라 같이 바뀐다
-    $('staffPanel').addEventListener('click', async (e) => {
-      const b = e.target.closest('[data-speed]');
-      if (!b) return;
-      const sp = Number(b.dataset.speed);
-      const { ok } = await staffSend('/api/settings', 'POST', { speed: sp }, '시계 속도를 바꾸지 못했어요');
-      if (ok) { clock = { v: vnow(), at: Date.now(), speed: sp }; renderBadge(); renderStatus(); renderStaffList(); }
     });
     setInterval(renderStaffList, 1000); // 기다린 시간 (서버 시계라서 30배면 2초에 1분씩)
   }
@@ -2050,7 +1988,7 @@
     if (clock.speed > 1) parts.push(`빠르게 보기 ${clock.speed}배`);
     if (SERVER_ON && connected && (isStaff || showDev)) parts.push(serverAi ? 'AI 색칠 켜짐' : 'AI 색칠 꺼짐');
     if (showDev && lastInfo) parts.push(lastInfo);
-    if (settingError) parts.push(settingError); // AI 켜기/끄기가 막힌 이유 (계속 보여 줌)
+    if (settingError) parts.push(settingError); // ?speed가 막힌 이유 (계속 보여 줌)
     setStatus(parts.join(' · '), !!settingError);
   }
 
@@ -2076,10 +2014,9 @@
   if (SERVER_ON) {
     // 시계 속도는 서버가 정한다 (기본 30배). 칠판 주소에 ?speed=N이 있을 때만 바꾸자고 보낸다 (칠판 코드 같이, 12/9).
     // 없으면 아무것도 보내지 않아서, 어느 화면을 새로고침하거나 먼저 열어도 속도가 그대로다
-    // AI 색칠 켜기/끄기는 직원 화면 주소에서만 바꾼다 (&ai=on / &ai=off). 서버가 기억해서 모든 화면에 적용
-    // 이 PC이거나 칠판 코드(&code=)가 맞을 때만 바뀐다 (12/6). 막히면 이유를 안내 글에 남긴다
-    const setting = isStaff ? (urlAi === null ? null : { ai: urlAi, code: staffCode() }) // 기억해 둔 코드도
-      : urlSpeed === null ? null : { speed: urlSpeed, code: BOARD_CODE };
+    // 이 PC이거나 칠판 코드(&code=)가 맞을 때만 바뀐다. 막히면 이유를 안내 글에 남긴다
+    // AI 색칠은 서버 .env의 AI_COLORIZE로만 정한다 (12/9)
+    const setting = isStaff || urlSpeed === null ? null : { speed: urlSpeed, code: BOARD_CODE };
     const ready = !setting ? Promise.resolve()
       : fetch('/api/settings', {
           method: 'POST',
@@ -2088,11 +2025,18 @@
         }).then(async (res) => {
           if (res.ok) return;
           const data = await res.json().catch(() => null);
-          settingError = (data && data.error) || `${'ai' in setting ? 'AI 색칠' : '시계 속도'}를 바꾸지 못했어요 (HTTP ${res.status})`;
+          settingError = (data && data.error) || `시계 속도를 바꾸지 못했어요 (HTTP ${res.status})`;
           renderStatus();
-          showStaffError(settingError); // 목록 위에도
         }).catch(() => {});
     ready.then(poll);
+    // 관리자 화면 (12/9): 열자마자 이 PC이거나 칠판 코드가 맞는지 확인. 아니면 목록 위에 여는 방법 안내
+    if (isStaff) {
+      fetch('/api/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: staffCode() }),
+      }).then((res) => res.json()).then((d) => { if (!(d && d.ok)) showStaffError(STAFF_CODE_HINT); }).catch(() => {});
+    }
   }
 </script>
 </body>
