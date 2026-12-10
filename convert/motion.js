@@ -58,7 +58,17 @@ const Motion = (() => {
     동물: { pivot: 'bottom', frames: [{ shift: -0.15 }, {}, { shift: 0.15 }] },                               // 좌우로 이동
     식물: { pivot: 'bottom', frames: [{ sx: 0.9, sy: 0.9, lift: -0.03 }, {}, { sx: 1.1, sy: 1.1, lift: 0.03 }] }, // 커졌다 작아졌다
     기타: { pivot: 'bottom', frames: [{ angle: -8 }, { angle: 0 }, { angle: 8 }] },                           // 좌우로 기울기
+    // AI가 그림을 보고 정한 움직임 (12/10, 서버의 motion). 'other'는 기타(기울기)
+    walk: { pivot: 'bottom', frames: [{ shift: -0.06, angle: -5 }, { lift: 0.08 }, { shift: 0.06, angle: 5 }] }, // 좌우로 통통 튀며 걷기
+    fly: { pivot: 'center', frames: [{ lift: 0, angle: -5 }, { lift: 0.06 }, { lift: 0.12, angle: 5 }] },       // 위아래로 둥실 + 살짝 기울기
+    swim: { pivot: 'bottom', wave: 0.06, frames: [{ phase: 0 }, { phase: 0.5 }, { phase: 1 }] },               // 물결처럼 S자 흔들림
   };
+  const WAVE_STRIPS = 32; // swim: 그림을 가로 띠 몇 개로 나눠 밀지
+
+  // 'walk'/'fly'/'swim'/'other'(서버 motion) → makeFrames에 넣을 종류
+  function kindOfMotion(m) {
+    return m === 'walk' || m === 'fly' || m === 'swim' ? m : '기타';
+  }
 
   // 원본 1장으로 장면 3장(캔버스)을 만든다. 3장은 모두 같은 크기라서 바꿔 보여도 흔들리지 않는다.
   // maxSide: 화면용으로 줄일 최대 크기(픽셀)
@@ -67,6 +77,7 @@ const Motion = (() => {
     const k = Math.min(1, maxSide / Math.max(src.width, src.height));
     const w = src.width * k;
     const h = src.height * k;
+    if (move.wave) return waveFrames(src, w, h, move);
     const px = w / 2;
     const py = move.pivot === 'center' ? h / 2 : h;
     const steps = move.frames.map((f) => ({
@@ -103,5 +114,25 @@ const Motion = (() => {
     });
   }
 
-  return { findDrawingBox, cropToDrawing, KINDS, ORDER, makeFrames };
+  // swim (12/10): 가로 띠마다 좌우로 sin만큼 밀어서 S자 물결. 장면마다 물결 위치(phase)가 달라 왕복하면 헤엄치는 듯
+  function waveFrames(src, w, h, move) {
+    const amp = move.wave * w;
+    const pad = Math.ceil(amp);
+    const strip = h / WAVE_STRIPS;
+    return move.frames.map((f) => {
+      const c = document.createElement('canvas');
+      c.width = Math.ceil(w + pad * 2);
+      c.height = Math.ceil(h);
+      const ctx = c.getContext('2d');
+      for (let i = 0; i < WAVE_STRIPS; i++) {
+        const y = i * strip;
+        const dx = amp * Math.sin(2 * Math.PI * ((y + strip / 2) / h + f.phase / 2));
+        ctx.drawImage(src, 0, (y / h) * src.height, src.width, (strip / h) * src.height,
+          pad + dx, y, w, strip + 0.6); // +0.6px: 띠 사이 틈이 안 보이게
+      }
+      return c;
+    });
+  }
+
+  return { findDrawingBox, cropToDrawing, KINDS, ORDER, makeFrames, kindOfMotion };
 })();

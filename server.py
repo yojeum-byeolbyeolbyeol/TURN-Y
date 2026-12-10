@@ -42,6 +42,8 @@ API (화면들이 쓴다)
   POST   /api/check            { code? } → { ok } — 관리자 화면: 이 PC이거나 칠판 코드가 맞는지 (12/9)
   POST   /api/colorize         { id, code, image: PNG, label? } → { image, ms, model, text } — AI 색칠
                                칠판 코드 + 그림당 한 번 + 1분·하루 한도. 이 PC의 시험 페이지는 code·id 없이도 됨
+                               id가 있으면 같은 그림을 글자 모델에도 동시에 보내 움직임(walk/fly/swim/other)을 받는다 (12/10).
+                               받은 움직임은 그 캐릭터의 motion에 넣고 seq를 올려서 /api/state items로 모든 화면에 알린다
   POST   /api/drawings/<id>/image  { code, image } — AI 색칠 그림으로 바꿈 (rev가 올라가서 다른 화면도 바뀜)
 """
 
@@ -191,6 +193,17 @@ COLORIZE_PROMPT_NO_LABEL = (
 )
 
 
+# ---- AI가 그림을 보고 움직임 정하기 (12/10) — AI 색칠이 켜져 있을 때, 색칠과 같은 선 그림·같은 한도로 ----
+MOTION_MODEL = "gemini-3.1-flash-lite"         # 그림을 보는 글자 모델 (2.5-flash-lite는 새 사용자에게 막혀 있음, 12/10 확인)
+MOTION_TIMEOUT = 3                              # 초. 넘으면 기다리지 않고 other (지금 기울기)
+MOTIONS = ("walk", "fly", "swim", "other")      # 이 넷 중 하나만 받는다 (JSON, 정해진 값만)
+MOTION_PROMPT = (
+    "This is a child's drawing. Choose how this character should move: "
+    "walk = animals or people that walk, fly = birds, butterflies, insects with wings or planes, "
+    "swim = fish or sea creatures, other = anything else."
+)
+
+
 # 칠판(아이패드)에서 쓸 때의 보호 (11/24): 칠판 코드 + 그림당 한 번 + 1분·하루 한도
 COLORIZE_PER_MIN = 10                # 1분에 이만큼까지
 COLORIZE_PER_DAY = 100               # 하루에 이만큼까지 (약 3.4달러)
@@ -247,6 +260,97 @@ class ColorizeError(Exception):
         self.message = message
 
 
+def post_gemini(model, body, key, timeout):
+    """Gemini generateContent에 보내고 답(JSON)을 돌려준다. 실패하면 ColorizeError"""
+    req = urllib.request.Request(
+        GEMINI_URL % model,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},  # 키는 주소가 아니라 헤더에
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            return json.loads(res.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = (json.loads(e.read().decode("utf-8")).get("error") or {}).get("message", "")[:200]
+        except (ValueError, UnicodeDecodeError, AttributeError, OSError):
+            pass
+        if e.code == 429:
+            raise ColorizeError(429, "요청이 너무 많거나 사용 한도·결제 문제예요 (429). 잠시 뒤 다시 해 보세요. %s" % detail)
+        if e.code in (401, 403) or (e.code == 400 and "API key" in detail):
+            raise ColorizeError(502, "키가 맞지 않거나 이 키로 쓸 수 없는 모델이에요 (%d). %s" % (e.code, detail))
+        raise ColorizeError(502, "Gemini 오류 %d: %s" % (e.code, detail))
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, (socket.timeout, TimeoutError)):
+            raise ColorizeError(504, "%d초가 넘어서 기다리지 않았어요" % timeout)
+        raise ColorizeError(502, "인터넷에 연결할 수 없어요 (%s)" % e.reason)
+    except (socket.timeout, TimeoutError):
+        raise ColorizeError(504, "%d초가 넘어서 기다리지 않았어요" % timeout)
+    except (ValueError, UnicodeDecodeError):
+        raise ColorizeError(502, "Gemini 답을 읽을 수 없어요")
+
+
+def ask_motion(key, png_b64):
+    """그림을 글자 모델에 보내 움직임 하나(MOTIONS)를 받는다. 실패하면 ColorizeError"""
+    body = {
+        "contents": [{"parts": [
+            {"text": MOTION_PROMPT},
+            {"inline_data": {"mime_type": "image/png", "data": png_b64}},
+        ]}],
+        "generationConfig": {
+            "mediaResolution": "MEDIA_RESOLUTION_LOW",   # 그림 토큰 약 1080 → 260 (싸게, 종류만 알면 됨)
+            "responseMimeType": "application/json",
+            "responseSchema": {"type": "OBJECT", "required": ["motion"],
+                               "properties": {"motion": {"type": "STRING", "enum": list(MOTIONS)}}},
+        },
+    }
+    data = post_gemini(MOTION_MODEL, body, key, MOTION_TIMEOUT + 5)
+    try:
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        motion = json.loads(text).get("motion")
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        raise ColorizeError(502, "움직임 답을 읽을 수 없어요")
+    return motion if motion in MOTIONS else "other"   # 정해진 넷이 아니면 other
+
+
+def motion_worker(drawing_id, key, png_b64):
+    """색칠과 따로 돈다. MOTION_TIMEOUT초 안에 오면 캐릭터에 넣고 모든 화면에 알린다. 아니면 other 그대로"""
+    global seq
+    box = {}
+    start = time.time()
+
+    def work():
+        try:
+            box["ok"] = ask_motion(key, png_b64)
+        except ColorizeError as e:
+            box["err"] = e.message
+        except Exception as e:  # 예상 못 한 오류도 서버를 멈추지 않게
+            box["err"] = "알 수 없는 오류: %s" % e
+        box["sec"] = time.time() - start
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(MOTION_TIMEOUT)
+    with lock:
+        d = drawings.get(drawing_id)
+        name = who(d) if d else "(없는 캐릭터)"
+        if "ok" in box and d is not None:
+            seq += 1
+            d["motion"] = box["ok"]
+            d["seq"] = seq                   # 화면들이 '새로 바뀐 것'으로 받아 간다
+    if "ok" in box:
+        print("  → %s 움직임: %s (%.1f초)%s" % (name, box["ok"], box["sec"], "" if d is not None else " · 캐릭터가 없어서 버림"))
+    elif "err" in box:
+        print("  → %s 움직임: other (실패 %.1f초: %s)" % (name, box["sec"], box["err"]))
+    else:
+        print("  → %s 움직임: other (%d초 넘음)" % (name, MOTION_TIMEOUT))
+        t.join(MOTION_TIMEOUT + 5)           # 늦게라도 오면 실제 걸린 시간만 적는다 (쓰지는 않음)
+        if "sec" in box:
+            print("    (늦게 온 답: %s, %.1f초 · 버림)" % (box.get("ok", "실패"), box["sec"]))
+
+
 def call_gemini(key, png_b64, label):
     """call_gemini_once를 따로 돌리고 전체 GEMINI_TIMEOUT초만 기다린다.
     (urllib의 timeout은 '조금씩 오다 멈춘 시간'만 재서, 답이 천천히 오면 전체 시간으로는 끊지 못한다)"""
@@ -284,34 +388,7 @@ def call_gemini_once(key, png_b64, label):
             "imageConfig": {"aspectRatio": "1:1"},
         },
     }
-    req = urllib.request.Request(
-        GEMINI_URL % GEMINI_MODEL,
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json", "x-goog-api-key": key},  # 키는 주소가 아니라 헤더에
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=GEMINI_TIMEOUT) as res:
-            data = json.loads(res.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        detail = ""
-        try:
-            detail = (json.loads(e.read().decode("utf-8")).get("error") or {}).get("message", "")[:200]
-        except (ValueError, UnicodeDecodeError, AttributeError, OSError):
-            pass
-        if e.code == 429:
-            raise ColorizeError(429, "요청이 너무 많거나 사용 한도·결제 문제예요 (429). 잠시 뒤 다시 해 보세요. %s" % detail)
-        if e.code in (401, 403) or (e.code == 400 and "API key" in detail):
-            raise ColorizeError(502, "키가 맞지 않거나 이 키로 쓸 수 없는 모델이에요 (%d). %s" % (e.code, detail))
-        raise ColorizeError(502, "Gemini 오류 %d: %s" % (e.code, detail))
-    except urllib.error.URLError as e:
-        if isinstance(e.reason, (socket.timeout, TimeoutError)):
-            raise ColorizeError(504, "%d초가 넘어서 기다리지 않았어요" % GEMINI_TIMEOUT)
-        raise ColorizeError(502, "인터넷에 연결할 수 없어요 (%s)" % e.reason)
-    except (socket.timeout, TimeoutError):
-        raise ColorizeError(504, "%d초가 넘어서 기다리지 않았어요" % GEMINI_TIMEOUT)
-    except (ValueError, UnicodeDecodeError):
-        raise ColorizeError(502, "Gemini 답을 읽을 수 없어요")
+    data = post_gemini(GEMINI_MODEL, body, key, GEMINI_TIMEOUT)
 
     candidates = data.get("candidates") or []
     parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
@@ -592,6 +669,9 @@ class Handler(SimpleHTTPRequestHandler):
             if drawing_id is not None:
                 d["colorizeTried"] = True
                 d["colorizeCount"] = d.get("colorizeCount", 0) + 1
+        if drawing_id is not None:
+            # 같은 그림·같은 한도로 움직임도 동시에 (12/10). 칠판 캐릭터에만 (시험 페이지는 색칠만)
+            threading.Thread(target=motion_worker, args=(drawing_id, key, image[len(PNG_PREFIX):]), daemon=True).start()
         start = time.time()
         try:
             mime, out_b64, said = call_gemini(key, image[len(PNG_PREFIX):], label)

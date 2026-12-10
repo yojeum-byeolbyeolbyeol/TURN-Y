@@ -395,7 +395,8 @@
   const IDLE_MS = 10000;         // 그 펜으로 마지막 선을 그은 뒤 이만큼 안 그리면 자동으로 캐릭터로
   const CHECK_SIZE = 72;         // ✓ 버튼 크기(px)
   const TRAY_SPACE = 100;        // ✓가 펜 꽂이와 겹치지 않게 화면 아래에 비워 둘 높이
-  const MOTION_KIND = '기타';    // 제자리 움직임 한 가지: 좌우로 살짝 기울기 (convert/motion.js, 12/5 그림 인식 없앰)
+  const MOTION_KIND = '기타';    // 처음 제자리 움직임: 좌우로 살짝 기울기 (convert/motion.js, 12/5 그림 인식 없앰).
+                                 // AI 색칠이 켜져 있으면 서버가 AI에게 받은 움직임(walk/fly/swim/other)으로 바뀐다 (12/10, updateMotion)
   const HOLD_MS = 2000;          // 직원 화면: 캐릭터를 이만큼 길게 누르면 입장 처리 확인 창
 
   // 캐릭터 움직임 (11/3 결정과 같은 숫자)
@@ -1180,8 +1181,29 @@
       const frames = Motion.makeFrames(src, c.kind, FRAME_MAX);
       src.width = src.height = 0;
       c.rev = item.rev;
+      c.srcImage = item.image;
       swapFrames(c, frames);
     }).catch(() => { c.revLoading = 0; });
+  }
+
+  // AI가 그림을 보고 정한 움직임이 서버에서 오면 (12/10): 지금 그림으로 장면 3장을 다시 만들어 0.6초 동안 바꿔 끼운다.
+  // 그사이 그림이 AI 색칠로 바뀌었으면 그쪽이 이미 새 움직임으로 만들었으니 버린다
+  function updateMotion(c, item) {
+    c.motion = item.motion;
+    c.kind = Motion.kindOfMotion(item.motion);
+    const source = c.image || c.srcImage || item.image;
+    if (!source) return;
+    loadImg(source).then((img) => {
+      if (chars.get(c.id) !== c || c.gone || c.motion !== item.motion) return;
+      if ((c.image || c.srcImage || item.image) !== source) return;
+      const src = document.createElement('canvas');
+      src.width = img.naturalWidth;
+      src.height = img.naturalHeight;
+      src.getContext('2d').drawImage(img, 0, 0);
+      const frames = Motion.makeFrames(src, c.kind, FRAME_MAX);
+      src.width = src.height = 0;
+      swapFrames(c, frames);
+    }).catch(() => {});
   }
 
   function newId() {
@@ -1620,7 +1642,9 @@
       spawnHold: true, // 자리를 정하는 중 (막 그린 캐릭터는 그린 자리에서 나타난 뒤 0.4초 뒤에 움직인다)
       prevFrames: null,   // AI 색칠 그림으로 바꾸는 중이면 예전 장면들
       swapStart: 0,
-      kind: MOTION_KIND,
+      kind: opts.kind || MOTION_KIND,
+      motion: opts.motion || null, // 서버가 AI에게 받은 움직임 (12/10). 없으면 기울기
+      srcImage: opts.srcImage || null, // 다른 화면에서 온 캐릭터의 지금 그림 (움직임이 바뀌면 이걸로 장면을 다시 만든다)
       rev: opts.rev || 0, // 서버의 그림 번호 (AI 색칠 그림으로 바뀌면 올라간다)
       spot: { fx: 0.5, fy: 0.5 },
       lineIndex: 0,
@@ -1731,10 +1755,11 @@
       src.width = img.naturalWidth;
       src.height = img.naturalHeight;
       src.getContext('2d').drawImage(img, 0, 0);
-      const kind = MOTION_KIND; // 움직임은 한 가지 (예전 서버가 다른 종류를 보내도)
+      const kind = Motion.kindOfMotion(item.motion); // AI가 정한 움직임 (없으면 기울기, 12/10)
       const frames = Motion.makeFrames(src, kind, FRAME_MAX);
       src.width = src.height = 0;
-      createChar({ id: item.id, bell: item.bell, ticket: item.ticket, frames, bornAt: Number(item.bornAt) || vnow(), kind, rev: item.rev || 0 });
+      createChar({ id: item.id, bell: item.bell, ticket: item.ticket, frames, bornAt: Number(item.bornAt) || vnow(), kind,
+        motion: item.motion || null, srcImage: item.image, rev: item.rev || 0 });
     };
     img.onerror = () => loading.delete(item.id);
     img.src = item.image;
@@ -1994,6 +2019,7 @@
           if (typeof item.bornAt === 'number') mine.bornAt = item.bornAt;
           setTicket(mine, item.ticket);
           if ((item.rev || 0) > mine.rev) updateRemoteImage(mine, item); // AI 색칠 그림으로 바뀜
+          if (item.motion && item.motion !== mine.motion) updateMotion(mine, item); // AI가 정한 움직임 (12/10)
         } else {
           addRemoteChar(item);
         }
