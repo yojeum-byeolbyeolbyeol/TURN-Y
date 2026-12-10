@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TURN'Y 아이콘 미리보기</title>
+<!-- 아이콘 모음 미리보기 (12/10). 더블클릭으로 열린다 (서버·인터넷 필요 없음). 아이콘은 모두 app/icons.js 한 곳에 있다 -->
+<script src="icons.js"></script>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; color: #333; background: #fafafa; }
+  h1 { font-size: 22px; margin: 16px 20px 4px; }
+  p.lead { margin: 0 20px 12px; color: #666; font-size: 14px; }
+  .boards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 12px 24px; }
+  @media (max-width: 1100px) { .boards { grid-template-columns: 1fr; } }
+  .board { border-radius: 16px; padding: 12px 16px; }
+  .board.white { background: #ffffff; box-shadow: 0 0 0 1px #ddd inset; }
+  .board.gray { background: #eeeeee; }
+  .board > h2 { font-size: 15px; margin: 4px 0 8px; color: #555; }
+  h3 { font-size: 13px; color: #777; margin: 14px 0 6px; font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  .cap { font-size: 11px; color: #888; text-align: center; margin-top: 2px; }
+
+  /* ✓ 별 (앱과 같은 72px) */
+  .check { width: 72px; height: 72px; border: 0; padding: 0; background: none; cursor: pointer; }
+  .check svg { width: 100%; height: 100%; display: block; }
+
+  /* 펜 꽂이 (앱과 같은 버튼 56×64px) */
+  .tray { display: inline-flex; gap: 8px; padding: 14px 12px 8px; background: rgba(255,255,255,0.94); border-radius: 18px; box-shadow: 0 2px 12px rgba(0,0,0,0.14); }
+  .pen { position: relative; width: 56px; height: 64px; border: 0; border-radius: 14px; background: #f2f2f2; display: flex; align-items: center; justify-content: center; padding: 0; }
+  .pen svg.crayon { width: 40px; height: 56px; }
+  .pen.on { background: #fff; transform: translateY(-8px); box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--pen); }
+  .pen.busy svg.crayon { opacity: 0.4; }
+  .pen .zz { position: absolute; top: -2px; right: -4px; width: 26px; height: 20px; }
+
+  /* 순번 배지: 구름 + 큰 숫자 (크기는 앱처럼 font-size로) */
+  .badge { position: relative; display: inline-block; min-width: 1.6em; padding: 0.32em 0.55em 0.12em; text-align: center;
+           font-weight: 900; line-height: 1.15; white-space: nowrap; }
+  .badge .icon-cloud { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .badge b { position: relative; }
+  .charbox { position: relative; display: inline-block; outline: 1px dashed #bbb; background: rgba(0,0,0,0.03); }
+  .charbox .badge { position: absolute; left: 3px; top: 3px; }
+
+  /* 말풍선 */
+  .note { display: inline-block; padding: 8px 16px; font-size: 14px; color: #555; }
+  .dialog { display: inline-block; padding: 28px 32px; text-align: center; }
+  .dialog p { margin: 0 0 22px; font-size: 26px; font-weight: 800; }
+  .dialog .btns { display: flex; gap: 14px; justify-content: center; }
+  .dialog button { min-width: 150px; height: 64px; font-size: 21px; font-weight: 800; border: 3px solid #4a4a4a; border-radius: 32px; }
+  .yes { background: #b9f0c0; } .no { background: #eeeeee; }
+
+  /* 관리자 버튼 (앱과 같은 색, 48px 이상) */
+  .staffbtn { min-height: 48px; min-width: 64px; padding: 0 14px; font-size: 17px; font-weight: 700; border: 0; }
+  .call { background: #ffb300; } .uncall { background: #e6e6e6; } .enter { background: #2e7d32; color: #fff; }
+  .contrast { font-size: 12px; color: #666; }
+  .contrast td { padding: 2px 8px; }
+</style>
+</head>
+<body>
+<h1>TURN'Y 아이콘 미리보기</h1>
+<p class="lead">모두 직접 그린 SVG (app/icons.js). 왼쪽 = 흰 칠판, 오른쪽 = 곧 차례 칸 회색. ✓ 별을 누르면 튀는 모션을 볼 수 있어요.</p>
+<div class="boards">
+  <section class="board white"><h2>흰 바탕</h2><div class="slot"></div></section>
+  <section class="board gray"><h2>회색 바탕 (#eeeeee)</h2><div class="slot"></div></section>
+</div>
+<script>
+  // 앱(app/index.html)의 PENS와 같은 색
+  const PENS = [
+    { no: 1, name: '빨강', color: '#e53935' }, { no: 2, name: '주황', color: '#fb8c00' },
+    { no: 3, name: '노랑', color: '#fdd835' }, { no: 4, name: '초록', color: '#43a047' },
+    { no: 5, name: '파랑', color: '#1e88e5' }, { no: 6, name: '보라', color: '#8e24aa' },
+    { no: 7, name: '갈색', color: '#8d6e63' }, { no: 8, name: '검정', color: '#222222' },
+  ];
+  Icons.injectCss();
+
+  function content() {
+    let h = '';
+    h += '<h3>✓ 버튼 → 별 (72px, 눌러 보세요)</h3><div class="row">';
+    for (const p of PENS) h += `<div><button class="check" aria-label="${p.no}번 다 그렸어요">${Icons.star(p.color)}</button><div class="cap">${p.no} ${p.name}</div></div>`;
+    h += '</div>';
+
+    h += '<h3>펜 꽂이 → 크레용 (2번 고름, 5·7번 사용 중 zZ)</h3>';
+    h += '<div class="note icon-bubble" style="margin:0 0 18px 120px">펜이 모두 사용 중이에요</div><br>';
+    h += '<div class="tray">';
+    for (const p of PENS) {
+      const busy = p.no === 5 || p.no === 7;
+      h += `<button class="pen${p.no === 2 ? ' on' : ''}${busy ? ' busy' : ''}" style="--pen:${p.color}" aria-label="${p.no}번 펜 (${p.name})${busy ? ', 사용 중' : ''}">`
+        + Icons.crayon(p.color, p.no).replace('<svg', '<svg class="crayon"')
+        + (busy ? Icons.zz().replace('<svg', '<svg class="zz"') : '') + '</button>';
+    }
+    h += '</div>';
+
+    h += '<h3>순번 배지 → 구름 (작게·보통·크게 18·21·26px, 그리고 큰 글씨 40px)</h3><div class="row">';
+    const nums = [1, 9, 12, 123];
+    PENS.forEach((p, i) => {
+      const size = [18, 21, 26, 40][i % 4];
+      const n = nums[i % 4];
+      h += `<div><span class="badge" style="font-size:${size}px;color:${Icons.inkFor(p.color)}">${Icons.cloud(p.color)}<b>${n}</b></span><div class="cap">${p.name} ${size}px</div></div>`;
+    });
+    h += '</div>';
+    h += '<h3>캐릭터 네모 안 (점선 = 캐릭터 네모 82·107·131px)</h3><div class="row">';
+    [[82, 18, 0, 3], [107, 21, 2, 12], [131, 26, 7, 27]].forEach(([box, size, pi, n]) => {
+      const p = PENS[pi];
+      h += `<span class="charbox" style="width:${box}px;height:${box}px"><span class="badge" style="font-size:${size}px;color:${Icons.inkFor(p.color)}">${Icons.cloud(p.color)}<b>${n}</b></span></span>`;
+    });
+    h += '</div>';
+
+    h += '<h3>다시 그릴까요 창 → 말풍선</h3>';
+    h += '<div class="dialog icon-bubble"><p>3번 그림을 다시 그릴까요?</p><div class="btns"><button class="no">아니요</button><button class="yes">다시 그릴래요</button></div></div>';
+
+    h += '<h3 style="margin-top:28px">관리자 화면 버튼</h3><div class="row">'
+      + `<button class="staffbtn call icon-btn">${Icons.bell()}호출</button>`
+      + `<button class="staffbtn uncall icon-btn">${Icons.cross()}취소</button>`
+      + `<button class="staffbtn enter icon-btn">${Icons.door()}입장</button></div>`;
+    return h;
+  }
+  for (const slot of document.querySelectorAll('.slot')) slot.innerHTML = content();
+
+  // 얼굴·번호 색이 어떻게 골라졌는지 (흰색 / 진한 회색 중 대비가 큰 쪽)
+  let t = '<h3>얼굴·번호 색 (대비가 큰 쪽)</h3><table class="contrast"><tr><td>펜</td><td>글자 색</td><td>흰색 대비</td><td>회색 대비</td><td>흰 바탕과 외곽선 대비</td></tr>';
+  for (const p of PENS) {
+    const ink = Icons.inkFor(p.color);
+    t += `<tr><td>${p.no} ${p.name}</td><td>${ink === '#ffffff' ? '흰색' : '진한 회색'}</td><td>${Icons.contrast(p.color, '#ffffff').toFixed(1)}</td><td>${Icons.contrast(p.color, Icons.OUTLINE).toFixed(1)}</td><td>${Icons.contrast('#ffffff', Icons.OUTLINE).toFixed(1)}</td></tr>`;
+  }
+  document.querySelector('.board.white .slot').insertAdjacentHTML('beforeend', t + '</table>');
+
+  // ✓ 별 누르면 튀는 모션 (앱에서도 같은 .icon-pop)
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('.check');
+    if (!b) return;
+    b.classList.remove('icon-pop');
+    void b.offsetWidth;
+    b.classList.add('icon-pop');
+  });
+</script>
+</body>
+</html>
