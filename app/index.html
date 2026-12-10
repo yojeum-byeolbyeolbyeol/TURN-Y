@@ -87,8 +87,10 @@
   }
   .bell {
     position: absolute;
-    left: 3px;   /* 흰 테두리(3px)까지 캐릭터 네모 안에 (12/9: 옆 그림 위에 안 올라가게) */
-    top: 3px;
+    /* 캐릭터 왼쪽 위 바깥 모서리에 붙인다 (12/10: 그림을 가리지 않게). 오른쪽 아래 끝만 캐릭터 안으로 살짝(--bell-rx·--bell-by).
+       화면 왼쪽·위 끝에서는 잘리지 않게 안쪽으로 당긴다 (place에서 계산) */
+    right: calc(100% - var(--bell-rx, 6px));
+    bottom: calc(100% - var(--bell-by, 6px));
     min-width: 1.6em;
     padding: 0.32em 0.55em 0.12em;   /* 숫자 둘레에 구름이 들어갈 자리 */
     text-align: center;
@@ -376,7 +378,10 @@
   document.documentElement.style.setProperty('--call-scale', String(CALL_SCALE));
   document.documentElement.style.setProperty('--call-ms', CALL_MS + 'ms');
   const SOON_CAP = 3;            // 곧 차례 칸 정원: 순번이 빠른 3명만 (시간이 아니라 순번, 12/8)
-  const BADGE_SIZE = 0.2;        // 순번 배지 글자 크기 (캐릭터 크기 대비. 82·107·131px → 18·21·26px, 가장 작아도 18px)
+  // 순번 배지 (12/10): 캐릭터 왼쪽 위 바깥 모서리에 작게. 안 겹치기 계산에도 배지 자리를 넣는다 (badgeOut, footOf)
+  const BADGE_SIZE = 0.12;       // 배지 글자 크기 (캐릭터 크기 대비. 82·107·131px → 14·14·16px. 예전 0.2)
+  const BADGE_MIN = 14;          // 가장 작아도 14px (숫자를 읽을 수 있게)
+  const BADGE_IN = 0.25;         // 배지 높이의 이만큼만 캐릭터 안으로 들어온다 (그림과 거의 안 겹치게)
   const SOON_W = 0.20;           // 곧 차례 칸 폭 (화면 폭 대비). 칸·돌아다니는 범위·가로 줄 시작점이 모두 이 숫자를 따른다
   document.documentElement.style.setProperty('--soon-k', String(SOON_W));
   // 단계 (시간): 0 작게·자유 / 1 보통·줄 근처 / 2 크게·위쪽 가로 줄
@@ -1278,7 +1283,9 @@
     const k = c.lineIndex || 0;
     if (c.lineKind === 'line') { // 가로 줄: 칸 오른쪽부터, 왼쪽에서 순번 순서
       const A = W - x0 - gap * 2;
-      size = Math.min(size, Math.floor(A / n) - Math.round(H * CHAR_GAP)); // 줄에 다 들어가게 (사이 여백도 남김, 12/9)
+      // 줄에 다 들어가게: 캐릭터 + 사이 여백(12/9) + 왼쪽으로 나간 배지(12/10)가 한 칸에 들어갈 때까지 줄인다
+      const pitch = A / n - Math.round(H * CHAR_GAP);
+      while (size > 20 && size + badgeOut(size, c.ticket).x > pitch) size--;
       const x = x0 + gap + A * (k + 0.5) / n - size / 2;
       return { x, y: gap, size };
     }
@@ -1291,6 +1298,20 @@
     return rectAt(c.spot, size);
   }
   // 자리(0~1) → 화면 네모(px). 돌아다니는 캐릭터용 (곧 차례 칸 오른쪽에서만). size = 그 캐릭터 크기
+  // 배지 크기와 캐릭터 밖으로 나가는 만큼(px). 글자 크기·자릿수로 어림한다 (.bell의 padding·min-width와 맞춤, 흰 테두리 3px 포함)
+  function badgeOut(size, ticket) {
+    const f = Math.max(BADGE_MIN, Math.round(size * BADGE_SIZE));
+    const digits = String(ticket || 88).length;
+    const h = f * 1.59;                                   // 줄 높이 1.15em + 위아래 여백 0.44em
+    const w = Math.max(1.6 * f, (0.6 * digits + 1.1) * f); // 숫자 + 좌우 여백 1.1em (최소 1.6em)
+    const inside = Math.round(h * BADGE_IN);
+    return { f, inside, x: Math.ceil(w - inside + 3), y: Math.ceil(h - inside + 3) };
+  }
+  // 캐릭터가 차지하는 자리 = 캐릭터 네모 + 왼쪽 위로 나간 배지 (안 겹치기 계산용)
+  function footOf(r, ticket) {
+    const b = badgeOut(r.size, ticket);
+    return { x0: r.x - b.x, y0: r.y - b.y, x1: r.x + r.size, y1: r.y + r.size };
+  }
   function rectAt(spot, size) {
     const W = stage.clientWidth;
     const H = stage.clientHeight;
@@ -1307,22 +1328,22 @@
     const list = [];
     for (const o of chars.values()) {
       if (o === c || o.gone) continue;
-      if (o.lineKind) { list.push(rectOf(o)); continue; }
+      if (o.lineKind) { list.push(footOf(rectOf(o), o.ticket)); continue; }
       if (o.spawnHold) continue; // 막 그린 캐릭터는 스스로 빈자리를 찾는다 (createChar)
       const size = sizeOf(o);
-      list.push(rectAt(o.spot, size));
-      if (o.fromSpot && now < o.walkEnd) list.push(rectAt(o.fromSpot, size));
+      list.push(footOf(rectAt(o.spot, size), o.ticket));
+      if (o.fromSpot && now < o.walkEnd) list.push(footOf(rectAt(o.fromSpot, size), o.ticket));
     }
     return list;
   }
-  // 그 자리에 서면 겹치는 넓이의 합 (0이면 안 겹침). 여백 CHAR_GAP까지 겹침으로 친다
+  // 그 자리에 서면 겹치는 넓이의 합 (0이면 안 겹침). 여백 CHAR_GAP까지 겹침으로 친다. 배지 자리도 같이 (12/10)
   function overlapScore(c, spot, obstacles) {
-    const r = rectAt(spot, sizeOf(c));
+    const r = footOf(rectAt(spot, sizeOf(c)), c.ticket);
     const pad = stage.clientHeight * CHAR_GAP;
     let sum = 0;
     for (const q of obstacles || obstaclesFor(c)) {
-      const ox = Math.min(r.x + r.size, q.x + q.size + pad) - Math.max(r.x, q.x - pad);
-      const oy = Math.min(r.y + r.size, q.y + q.size + pad) - Math.max(r.y, q.y - pad);
+      const ox = Math.min(r.x1, q.x1 + pad) - Math.max(r.x0, q.x0 - pad);
+      const oy = Math.min(r.y1, q.y1 + pad) - Math.max(r.y0, q.y0 - pad);
       if (ox > 0 && oy > 0) sum += ox * oy;
     }
     return sum;
@@ -1407,7 +1428,13 @@
     c.placedSize = r.size;
     c.el.style.width = c.el.style.height = r.size + 'px';
     c.el.style.transform = `translate(${Math.round(r.x)}px, ${Math.round(r.y)}px)`;
-    c.el.style.setProperty('--bell-size', Math.max(18, Math.round(r.size * BADGE_SIZE)) + 'px');
+    // 순번 배지: 왼쪽 위 바깥 모서리. 화면 왼쪽·위 끝이면 잘리지 않게 그만큼 안쪽으로 (12/10)
+    // (크기 단계 튕김(POP_SCALE)으로 잠깐 커질 때도 안 잘리게 그만큼 여유를 둔다)
+    const b = badgeOut(r.size, c.ticket);
+    const popRoom = Math.ceil((POP_SCALE - 1) * (r.size / 2 + Math.max(b.x, b.y)));
+    c.el.style.setProperty('--bell-size', b.f + 'px');
+    c.el.style.setProperty('--bell-rx', b.inside + Math.max(0, Math.ceil(b.x + popRoom - r.x)) + 'px');
+    c.el.style.setProperty('--bell-by', b.inside + Math.max(0, Math.ceil(b.y + popRoom - r.y)) + 'px');
   }
   // 화면 좌표(가운데 점) → 0~1 자리 (곧 차례 칸 오른쪽 기준. 칸 위면 fx = 0, 칸 바로 오른쪽)
   function spotAt(cx, cy, size) {
