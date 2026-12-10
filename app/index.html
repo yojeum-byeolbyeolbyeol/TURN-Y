@@ -89,18 +89,18 @@
     position: absolute;
     left: 3px;   /* 흰 테두리(3px)까지 캐릭터 네모 안에 (12/9: 옆 그림 위에 안 올라가게) */
     top: 3px;
-    min-width: 1.5em;
-    padding: 0.05em 0.35em;
-    border-radius: 999px;
+    min-width: 1.6em;
+    padding: 0.32em 0.55em 0.12em;   /* 숫자 둘레에 구름이 들어갈 자리 */
     text-align: center;
-    background: var(--pen, #2e7d32); /* 순번 배지 (12/3): 바탕 = 펜 색 (어느 벨인지) */
     color: var(--ink, #fff);
-    box-shadow: 0 0 0 3px #fff;      /* 흰 화면·그림 위에서도 잘 보이게 흰 테두리 */
     font-size: var(--bell-size, 30px);
     font-weight: 900;
     line-height: 1.15;
     white-space: nowrap;
   }
+  /* 순번 배지 (12/10 아이콘): 펜 색 구름(app/icons.js의 cloud, 흰 테두리 3px 포함) 위에 큰 숫자 */
+  .bell .icon-cloud { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .bell b { position: relative; font-weight: 900; }
   .bell:empty { display: none; }
 
   /* ✓ 버튼: 그림마다 하나, 그 그림 오른쪽 아래에 그 펜 색으로 */
@@ -110,18 +110,16 @@
     top: 0;
     width: 72px;
     height: 72px;
-    border-radius: 50%;
-    background: var(--pen);
-    color: var(--ink);
-    font-size: 40px;
-    font-weight: 800;
-    line-height: 72px;
-    text-align: center;
-    box-shadow: 0 0 0 4px #fff, 0 3px 12px rgba(0, 0, 0, 0.3);
+    padding: 0;
+    border: 0;
+    background: none;        /* 모양은 펜 색 별 (12/10, app/icons.js의 star) */
+    filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.25));
     pointer-events: auto;
     touch-action: manipulation;
   }
-  .check:active { filter: brightness(0.85); }
+  .check svg { display: block; width: 100%; height: 100%; }
+  .check:active { filter: brightness(0.9) drop-shadow(0 3px 5px rgba(0, 0, 0, 0.25)); }
+  .check.leaving { pointer-events: none; } /* 눌러서 튀는 동안 (그 뒤 사라진다) */
 
   /* 펜 꽂이 (아이패드 시연용. 전자칠판에서는 칠판이 펜 번호를 알려 주므로 없앤다) */
   #tray {
@@ -149,39 +147,32 @@
     transition: transform 0.15s ease;
     touch-action: none;
   }
-  .pen .tip { width: 26px; height: 26px; border-radius: 50%; background: var(--pen); }
-  .pen .no { font-size: 16px; font-weight: 800; color: #333; line-height: 1; }
+  .pen svg.crayon { width: 40px; height: 56px; display: block; } /* 펜 색 크레용 + 몸통에 번호 (12/10, app/icons.js) */
   .pen[aria-pressed="true"] {
     background: #fff;
     transform: translateY(-8px);
     box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--pen);
   }
-  /* 사용 중인 펜 (11/24 펜 돌려쓰기): 캐릭터가 화면에 있는 펜은 흐리게 + 오른쪽 위 작은 점 */
+  /* 사용 중인 펜 (11/24 펜 돌려쓰기): 캐릭터가 화면에 있는 펜은 흐리게 + 오른쪽 위 작은 'zZ' (잠자는 표시, 12/10) */
   .pen { position: relative; }
-  .pen.busy .tip, .pen.busy .no { opacity: 0.4; }
-  .pen.busy::after {
-    content: '';
-    position: absolute;
-    top: 5px;
-    right: 5px;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: #555;
-  }
-  #trayNote {
+  .pen.busy svg.crayon { opacity: 0.4; }
+  .pen .zz { display: none; position: absolute; top: -2px; right: -4px; width: 26px; height: 20px; }
+  .pen.busy .zz { display: block; }
+  #trayNote {              /* "펜이 모두 사용 중이에요": 둥근 말풍선 (.icon-bubble, 12/10) */
     position: absolute;
     left: 50%;
-    bottom: 100px;
+    bottom: 104px;
     transform: translateX(-50%);
+    padding: 6px 16px;
     font-size: 14px;
-    color: #888;
+    color: #555;
+    white-space: nowrap;
     pointer-events: none;
   }
 
   /* 직원 화면: 캐릭터를 길게 누를 수 있다 */
   body.staff .char { pointer-events: auto; cursor: pointer; }
-  body.staff .char.holding .bell { box-shadow: 0 0 0 4px #fff, 0 0 0 8px #c62828; }
+  body.staff .char.holding .bell { filter: drop-shadow(0 0 3px #c62828) drop-shadow(0 0 3px #c62828); }
   #dialog {
     position: absolute;
     inset: 0;
@@ -197,6 +188,11 @@
   #dialog button { min-width: 160px; height: 64px; border-radius: 16px; font-size: 22px; }
   #dialogNo { background: #e6e6e6; }
   #dialogYes { background: #2e7d32; color: #fff; }
+  /* 칠판의 "N번 그림을 다시 그릴까요?" 창: 둥근 말풍선 (12/10). 관리자 화면의 입장 확인 창은 예전 모양 그대로 */
+  body:not(.staff) #dialog .box { border-radius: 28px; padding: 28px 32px; }
+  body:not(.staff) #dialog button { border: 3px solid #4a4a4a; border-radius: 32px; font-weight: 800; }
+  body:not(.staff) #dialogNo { background: #eeeeee; color: #222; }
+  body:not(.staff) #dialogYes { background: #b9f0c0; color: #222; }
 
   /* 직원용 정보: 문제가 있을 때, 직원 화면, 미리보기(?preview=1)에서만 작게 보인다 */
   #status {
@@ -292,6 +288,10 @@
   #queueList .call { background: #ffb300; }
   #queueList .uncall { background: #e6e6e6; }
   #queueList .enter { background: #2e7d32; color: #fff; }
+  /* [호출] 종 · [취소] ✕ · [입장] 문 (12/10, app/icons.js). 아이콘이 들어간 만큼 여백을 줄여서 순번 글자가 꺾이지 않게 */
+  #staffPanel button.icon-btn { border-radius: 24px; padding: 0 9px; gap: 3px; }
+  #staffPanel button.icon-btn svg { width: 17px; height: 17px; }
+  #queueList .tno { white-space: nowrap; }
   #queueEmpty { color: #888; }
   #staffPanel .note { font-size: 12px; color: #888; margin: 8px 0 0; }
   body.staff #status { right: calc(var(--panel-w) + 12px); }
@@ -313,7 +313,7 @@
 <canvas id="pad"></canvas>
 <div id="checks"></div>
 <div id="tray" role="toolbar" aria-label="펜 꽂이"></div>
-<div id="trayNote" hidden>펜이 모두 사용 중이에요</div>
+<div id="trayNote" class="icon-bubble" hidden>펜이 모두 사용 중이에요</div>
 <div id="status" hidden></div>
 <div id="toast" hidden></div>
 <div id="previewBadge" hidden></div>
@@ -335,6 +335,7 @@
   </div>
 </div>
 
+<script src="icons.js"></script> <!-- 아이콘 모음 (12/10): 직접 그린 SVG, 미리보기 app/icons_preview.html -->
 <script src="../convert/character.js"></script>
 <script src="../convert/motion.js"></script>
 <script>
@@ -351,6 +352,7 @@
     { no: 8, name: '검정', color: '#222222', ink: '#fff' },
   ];
   const penOf = (no) => PENS.find((p) => p.no === no) || null;
+  Icons.injectCss(); // 말풍선·튀는 모션 모양 (app/icons.js)
 
   // ===== 캐릭터의 30분 (11/5 결정) =====
   const MIN = 60 * 1000;
@@ -443,6 +445,8 @@
     $('staffPanel').hidden = !SERVER_ON; // 순번 목록은 서버와 연결될 때만 (12/8)
     // 칠판 코드 (12/9): 주소의 ?code=를 이 브라우저에 기억해서, 다음에 코드 없이 열어도 되게 (입력칸은 없음)
     if (BOARD_CODE) { try { localStorage.setItem(CODE_KEY, BOARD_CODE); } catch (e) { /* 저장 못 하면 이번만 */ } }
+  } else {
+    document.querySelector('#dialog .box').classList.add('icon-bubble'); // 칠판의 다시 그릴까요 창: 말풍선 (12/10)
   }
   // 왼쪽 아래 작은 표시: 빠르게 보기 N배 (서버 시계 속도) / 미리보기 모드
   function renderBadge() {
@@ -467,12 +471,9 @@
     b.dataset.no = p.no;
     b.style.setProperty('--pen', p.color);
     b.setAttribute('aria-label', `${p.no}번 펜 (${p.name})`);
-    const tip = document.createElement('span');
-    tip.className = 'tip';
-    const no = document.createElement('span');
-    no.className = 'no';
-    no.textContent = p.no;
-    b.append(tip, no);
+    // 펜 색 크레용 (번호는 몸통에) + 사용 중이면 보이는 'zZ' (12/10, app/icons.js)
+    b.innerHTML = Icons.crayon(p.color, p.no).replace('<svg', '<svg class="crayon"')
+      + Icons.zz().replace('<svg', '<svg class="zz"');
     $('tray').append(b);
   }
   // ---- 펜 돌려쓰기 (11/24 팀 결정: 펜 8자루 = 진동벨 8개. 반납된 펜을 다음 아이가 받아 쓰고 번호도 그대로) ----
@@ -513,7 +514,7 @@
   // 사용 중인 펜이면 먼저 묻는다. 그 그림을 다시 그리면 예전 캐릭터가 바뀌고 30분 시간은 이어서 간다
   async function confirmRedraw(pen) {
     if (!isBusy(pen) || redrawOK.has(pen.no) || sheets.has(pen.no)) return true; // 그리던 중인 그림은 안 묻는다
-    const ok = await ask(`${pen.no}번 그림을 다시 그릴까요?`, '다시 그리기', '취소');
+    const ok = await ask(`${pen.no}번 그림을 다시 그릴까요?`, '다시 그릴래요', '아니요');
     if (ok) redrawOK.add(pen.no);
     return ok;
   }
@@ -579,17 +580,17 @@
       const check = document.createElement('button');
       check.type = 'button';
       check.className = 'check';
-      check.textContent = '✓';
+      check.innerHTML = Icons.star(pen.color); // 펜 색 별 + 웃는 얼굴 (12/10, app/icons.js)
       check.hidden = true;
-      check.style.setProperty('--pen', pen.color);
-      check.style.setProperty('--ink', pen.ink);
       check.setAttribute('aria-label', `${pen.no}번 다 그렸어요`);
       $('checks').append(check);
       s = { pen, strokes: [], idleTimer: 0, check, ticketP: ticketForNewSheet(pen) }; // 펜이 처음 닿은 순간 순번
       check.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         if (isPalm(kindOf(e))) return; // 손바닥이 ✓에 닿은 것은 무시
-        if (sheets.get(pen.no) === s && !isDrawing(s)) convertSheet(s);
+        if (sheets.get(pen.no) !== s || isDrawing(s)) return;
+        s.popCheck = true; // 누르면 살짝 '통' 튄 뒤 사라진다 (캐릭터 만들기는 바로 시작)
+        convertSheet(s);
       });
       sheets.set(pen.no, s);
     }
@@ -942,7 +943,15 @@
     for (const st of s.strokes) paintStroke(cg, st);
     cg.setTransform(1, 0, 0, 1, 0, 0);
     $('ghosts').append(copy);
-    s.check.remove();
+    if (s.popCheck && !reduceMotion.matches) {
+      // ✓를 눌렀으면 튀는 모습이 보이게 그동안만 남겨 둔다 (Icons.POP_MS, 0.25초)
+      const check = s.check;
+      check.hidden = false;
+      check.classList.add('leaving', 'icon-pop');
+      setTimeout(() => check.remove(), Icons.POP_MS);
+    } else {
+      s.check.remove();
+    }
     sheets.delete(pen.no); // 그 펜으로 다시 그리면 새 그림이 된다
     redraw();
 
@@ -1649,15 +1658,21 @@
   function setBell(c, bell) {
     c.bell = bell;
     const pen = penOf(bell);
-    c.bellEl.style.setProperty('--pen', pen ? pen.color : '#2e7d32');
-    c.bellEl.style.setProperty('--ink', pen ? pen.ink : '#fff');
+    c.penColor = pen ? pen.color : '#2e7d32';
+    c.bellEl.style.setProperty('--ink', Icons.inkFor(c.penColor)); // 얼굴·번호 색: 흰색/진한 회색 중 잘 보이는 쪽
+    paintBell(c);
+  }
+  // 순번 배지 모양 (12/10): 펜 색 구름 + 큰 숫자. 순번이 없으면 비워 둔다 (.bell:empty → 안 보임)
+  function paintBell(c) {
+    if (!c.ticket) { c.bellEl.textContent = ''; return; }
+    c.bellEl.innerHTML = Icons.cloud(c.penColor || '#2e7d32') + `<b>${c.ticket}</b>`;
   }
   // 순번 배지 (12/3): 순번을 크게, 숫자만. 순번이 바뀌면 줄도 다시 선다
   function setTicket(c, ticket) {
     if (!Number.isInteger(ticket) || ticket < 1 || ticket === c.ticket) return;
     c.ticket = ticket;
     noteTicket(ticket);
-    c.bellEl.textContent = String(ticket);
+    paintBell(c);
     c.bellEl.setAttribute('aria-label', `순번 ${ticket}, ${c.bell}번 펜`);
     if (charsReady && chars.has(c.id)) layoutLine('walk'); // 순번이 곧 차례 칸·줄 순서를 정한다
   }
@@ -1812,8 +1827,8 @@
           + '<div class="info"><div class="tno"></div>'
           + '<div class="sub"><span class="pendot"></span> <span class="pentext"></span> · <span class="wait"></span></div>'
           + '<div class="calling" hidden>호출 중</div></div>'
-          + '<button type="button" class="call" data-act="call">호출</button>'
-          + '<button type="button" class="enter" data-act="enter">입장</button>';
+          + `<button type="button" class="call icon-btn" data-act="call">${Icons.bell()}호출</button>`
+          + `<button type="button" class="enter icon-btn" data-act="enter">${Icons.door()}입장</button>`;
         row = { li, thumb: li.querySelector('canvas'), rev: -1 };
         staffRows.set(c.id, row);
       }
@@ -1835,9 +1850,11 @@
       li.classList.toggle('called', called);
       li.querySelector('.calling').hidden = !called;
       const b = li.querySelector('[data-act="call"], [data-act="uncall"]');
-      b.dataset.act = called ? 'uncall' : 'call';
-      b.className = called ? 'uncall' : 'call';
-      b.textContent = called ? '취소' : '호출';
+      if (b.dataset.act !== (called ? 'uncall' : 'call')) { // 바뀔 때만 다시 그린다 (1초마다 다시 그리지 않게)
+        b.dataset.act = called ? 'uncall' : 'call';
+        b.className = (called ? 'uncall' : 'call') + ' icon-btn';
+        b.innerHTML = called ? Icons.cross() + '취소' : Icons.bell() + '호출';
+      }
       b.setAttribute('aria-label', `순번 ${c.ticket} ${called ? '호출 취소' : '호출'}`);
       li.querySelector('[data-act="enter"]').setAttribute('aria-label', `순번 ${c.ticket} 입장`);
     });
