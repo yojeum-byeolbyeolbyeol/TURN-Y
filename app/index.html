@@ -10,9 +10,8 @@
      지금은 전자칠판이 없어서 아이패드 화면으로 대신하고, 펜 구별은 아래쪽 '펜 꽂이'로 대신한다.
      펜마다 그림이 따로이고, 그림마다 오른쪽 아래 ✓를 누르거나 그 펜으로 10초 동안 안 그리면
      그 그림만 뽑아 캐릭터로 바꾸고 그린 자리에서 움직이기 시작한다.
-     캐릭터 하나는 30분 동안 있다. 10분마다 색과 움직임이 바뀐다:
-       0~10분 파랑·자유롭게 / 10~20분 노랑·줄 근처 / 20~30분 빨강·위쪽에 순번 순서로 줄
-     마지막 10초는 깜빡이고, 30분이 되면 입장 처리 때처럼 화면 오른쪽 밖으로 걸어 나간다.
+     캐릭터는 관리자 화면에서 [입장]을 눌러야만 나간다 (12/11: 30분 자동 퇴장 없앰). 10분마다 커진다:
+       0~10분 작게·자유롭게 / 10~20분 보통·줄 근처 / 20~30분 크게·위쪽에 순번 순서로 줄 / 30분~ 더 크게(마지막)
      ?staff=1 (= /wall) 이면 직원 화면: 그리기 없이 보기만 하고, 캐릭터를 2초 길게 누르면 입장 처리. */
   html, body {
     margin: 0;
@@ -351,7 +350,7 @@
   <h2>순번 목록 <span id="queueCount"></span></h2>
   <ol id="queueList"></ol>
   <p id="queueEmpty">기다리는 아이가 없어요</p>
-  <p class="note">30분이 되면 자동으로 나가요 (시연용). 의료 정보 연계 시 진료실 입장 때 자동 처리 예정</p>
+  <p class="note">진료실 입장 때 [입장]을 눌러 주세요 (의료 정보 연계 시 자동 처리 예정)</p>
 </aside>
 <div id="portrait">아이패드를 가로로 돌려주세요 ↻</div>
 <div id="dialog" hidden>
@@ -383,12 +382,13 @@
   const penOf = (no) => PENS.find((p) => p.no === no) || null;
   Icons.injectCss(); // 말풍선·튀는 모션 모양 (app/icons.js)
 
-  // ===== 캐릭터의 30분 (11/5 결정) =====
+  // ===== 캐릭터의 대기 시간 =====
+  // 30분 자동 퇴장은 없앴다 (12/11): 시간이 지나도 나가지 않고, 관리자 화면 [입장]으로만 나간다
   const MIN = 60 * 1000;
-  const LIFE_MS = 30 * MIN;      // 캐릭터 하나가 있는 시간 (시연용 기본값. 나중에 의료 정보 연계·직원 처리로 바뀐다)
   const STAGE_MS = 10 * MIN;     // 10분마다 크기·움직임이 바뀐다
-  // 크기 단계 (12/8 멘토링: 색 변화는 눈에 잘 안 띄어서 크기로). 화면 높이 대비, 단계 0·1·2 = 0~10분·10~20분·20분~
-  const SIZE_STEPS = [0.10, 0.13, 0.16]; // 아이패드(820px)에서 82·107·131px (12/9: 너무 커서 줄임, 예전 14·18·22%)
+  // 크기 단계 (12/8 멘토링: 색 변화는 눈에 잘 안 띄어서 크기로). 화면 높이 대비,
+  // 단계 0·1·2·3 = 0~10분·10~20분·20~30분·30분~ (12/11: 3번 커지면 더 안 커짐). 단계 2·3은 위쪽 가로 줄
+  const SIZE_STEPS = [0.10, 0.13, 0.16, 0.19]; // 아이패드(820px)에서 82·107·131·156px (12/9: 너무 커서 줄임, 예전 14·18·22%)
   const GROW_MS = 600;           // 줄이 넘치는 등 단계 말고 크기가 바뀔 때 '쑥' 바뀌는 시간
   // 단계가 바뀔 때 튕김 모션 (12/9, 차분하게): 새 크기의 POP_SCALE배까지(0.2초) → 아주 살짝 작아졌다 → 새 크기 (전체 0.6초).
   // 커지는 동안은 잠깐 옆 친구를 덮어도 되고, 끝나면 안 겹친 자리 (자리는 처음부터 새 크기로 정한다)
@@ -1321,7 +1321,7 @@
     return {
       soon: [...pinned, ...soonFree],
       slots,
-      line: live.filter((c) => (c.calledAt ? c.callKind === 'line' : !inSoon.has(c) && c.stage === 2)).sort(byTicket),
+      line: live.filter((c) => (c.calledAt ? c.callKind === 'line' : !inSoon.has(c) && c.stage >= 2)).sort(byTicket),
     };
   }
   // 곧 차례 칸의 오른쪽 끝(px). 파랑·노랑·가로 줄은 이 오른쪽에서만 선다
@@ -1358,7 +1358,7 @@
     const f = Math.max(BADGE_MIN, Math.round(size * BADGE_SIZE));
     const digits = String(ticket || 88).length;
     const h = f * 1.59;                                   // 줄 높이 1.15em + 위아래 여백 0.44em
-    const w = Math.max(1.6 * f, (0.6 * digits + 1.1) * f); // 숫자 + 좌우 여백 1.1em (최소 1.6em)
+    const w = (Math.max(1.6, 0.6 * digits) + 1.1) * f;     // 숫자(최소 폭 1.6em) + 좌우 여백 1.1em (12/11 고침: 예전엔 여백을 빼먹어 1em 작게 셈)
     const inside = Math.round(h * BADGE_IN);
     return { f, inside, x: Math.ceil(w - inside + 3), y: Math.ceil(h - inside + 3) };
   }
@@ -1512,7 +1512,7 @@
   // 10~20분: 위쪽(줄 근처)에서, 앞으로 설 줄 자리 근처로 조금씩
   function nearLineSpot(c) {
     // 앞으로 설 가로 줄 자리 근처 (곧 차례 칸에 들어간 사람은 빼고 순번 순서)
-    const waiting = [...chars.values()].filter((o) => !o.gone && o.lineKind !== 'soon' && (o.stage === 1 || o.stage === 2)).sort(byTicket);
+    const waiting = [...chars.values()].filter((o) => !o.gone && o.lineKind !== 'soon' && o.stage >= 1).sort(byTicket);
     const k = Math.max(0, waiting.indexOf(c));
     const target = (k + 0.5) / Math.max(1, waiting.length);
     const clamp = (v) => Math.min(1, Math.max(0, v));
@@ -1570,17 +1570,16 @@
     for (const c of chars.values()) if (!c.gone) place(c, 'none');
   });
 
-  // ---- 10분 단계 확인 (0.1초마다): 크기 키우기, 줄 서기, 30분이 되면 걸어 나가기 ----
-  const stageOf = (age) => (age < STAGE_MS ? 0 : age < STAGE_MS * 2 ? 1 : 2);
+  // ---- 10분 단계 확인 (0.1초마다): 크기 키우기, 줄 서기 (30분이 돼도 나가지 않음, 12/11) ----
+  const stageOf = (age) => Math.min(SIZE_STEPS.length - 1, Math.max(0, Math.floor(age / STAGE_MS)));
   function updateStages() {
     const v = vnow();
     let lineChanged = false;
     let grew = false;
     const popping = [];
     for (const c of [...chars.values()]) {
-      if (c.gone || c.calledAt) continue; // 호출 중: [입장] 전까지 나가지 않고 크기도 그대로 (취소하면 그때 따라잡는다, 12/9)
+      if (c.gone || c.calledAt) continue; // 호출 중: 크기 그대로 (취소하면 그때 따라잡는다, 12/9)
       const age = v - c.bornAt;
-      if (age >= LIFE_MS) { walkOut(c); continue; } // 30분: 입장 처리 때처럼 오른쪽 밖으로 걸어 나간다 (11/5 결정, 시연용)
       const st = stageOf(age);
       if (st !== c.stage) {
         const before = c.stage;
@@ -1588,7 +1587,7 @@
         grew = true;
         if (before >= 0 && !reduceMotion.matches) { c.popping = true; c.popFrom = c.placedSize; popping.push(c); }
         c.el.dataset.stage = st;
-        if (st === 2 || c.lineKind) lineChanged = true; // 가로 줄에 서거나, 칸·줄 안에서 '쑥' 커진다 (layoutLine)
+        if (st >= 2 || c.lineKind) lineChanged = true; // 가로 줄에 서거나, 칸·줄 안에서 '쑥' 커진다 (layoutLine)
         else if (before >= 0) wander(c);    // 보통이 되면 걸어가며 '쑥' 커지고 줄 근처로
         else place(c, 'grow');
       }
@@ -2068,7 +2067,7 @@
       const gone = st.gone || {};
       for (const c of [...chars.values()]) {
         if (c.localOnly || c.gone || knownIds.has(c.id)) continue;
-        if (gone[c.id] === 'enter' || gone[c.id] === 'expire') walkOut(c); // 입장 처리·30분 끝 → 오른쪽으로 걸어 나감
+        if (gone[c.id] === 'enter' || gone[c.id] === 'expire') walkOut(c); // 입장 처리 → 오른쪽으로 걸어 나감 ('expire'는 예전 서버용, 12/11부터 안 옴)
         else removeChar(c.id);                                              // 같은 펜으로 새로 그림 등 → 바로 바뀜
       }
       for (const item of st.items) {

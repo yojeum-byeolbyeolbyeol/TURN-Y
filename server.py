@@ -18,8 +18,9 @@
 - 펜 번호(bell) = 진동벨 구별용 (11/5 결정: 펜 하나 = 진동벨 하나). 칠판 화면이 bell에 펜 번호를 담아 보낸다.
   같은 펜 번호의 예전 캐릭터는 새 캐릭터로 바꾼다 (같은 펜으로 다시 그림 = 같은 아이 → 순번도 그대로).
   번호 없이 오면 1~20 중 비어 있는 번호를 순서대로 붙인다 (예비 기능).
-- 캐릭터 하나는 30분 동안 있다 (11/5 결정). 캐릭터가 된 순간(서버가 받은 순간, bornAt, 12/9)부터 재고
-  (그리는 동안은 시간이 가지 않음), 같은 펜으로 다시 그려도 시간은 이어서 간다. 30분이 지나면 서버가 지운다.
+- 대기 시간은 캐릭터가 된 순간(서버가 받은 순간, bornAt, 12/9)부터 재고
+  (그리는 동안은 시간이 가지 않음), 같은 펜으로 다시 그려도 시간은 이어서 간다.
+  시간이 지나도 지우지 않는다 (12/11: 30분 자동 퇴장 없앰). 관리자 화면 [입장]으로만 지운다.
 - 시계는 '속도'를 곱해서 간다. 서버를 켜면 DEFAULT_SPEED(30배, 30분 → 1분, 시연용)로 시작한다 (12/9).
   칠판·직원 화면은 이 시계 하나만 따른다. 속도는 DEFAULT_SPEED로 고정 (12/9), 칠판 주소 ?speed=N으로만
   바꾸고, 이 PC이거나 칠판 코드가 맞을 때만 바뀐다. 속도를 바꿔도 이미 지난 시간은 그대로다.
@@ -33,7 +34,7 @@ API (화면들이 쓴다)
                                id를 같이 보내면, 같은 id로 다시 보내도 한 번만 들어간다
   GET    /api/state?since=N    { boot, seq, vnow, speed, ai, ids, items, gone, bells, called } — items는 N보다 새 그림만,
                                bells는 지금 사용 중인 펜 번호들 (캐릭터가 화면에 있는 펜),
-                               gone은 최근 30초 동안 사라진 캐릭터와 이유 { id: "enter"|"expire"|"replace"|"clear" }
+                               gone은 최근 30초 동안 사라진 캐릭터와 이유 { id: "enter"|"replace"|"clear" } (12/11: "expire"는 없앰)
   DELETE /api/drawings/<id>    { code? } 입장 처리(삭제) — 이 PC이거나 칠판 코드가 맞을 때만 (12/8)
   POST   /api/drawings/<id>/call   { called: true|false, code? } 호출 / 호출 취소 — 이 PC이거나 칠판 코드 (12/8)
                                called는 /api/state의 called { id: 호출한 시각 }으로 모든 화면에 알린다
@@ -72,7 +73,6 @@ KINDS = ("동물", "식물", "기타")
 PNG_PREFIX = "data:image/png;base64,"
 
 ID_CHARS = set("0123456789abcdef")
-LIFE_MS = 30 * 60 * 1000             # 캐릭터 하나가 있는 시간: 30분 (11/5 결정)
 SPEED_MAX = 120
 CODE_HINT = "서버 창에 나온 칠판 코드를 넣어 주세요"  # 관리자 화면에서 코드가 틀렸을 때 안내 (12/9)
 DEFAULT_SPEED = 30                   # 서버를 켜면 이 속도 (시연용: 30분 → 1분, 12/9). 보통 속도로 쓰려면 1
@@ -120,7 +120,7 @@ def set_speed(new_speed):
     speed = new_speed
 
 
-# 최근에 사라진 캐릭터와 그 이유. 화면들이 '입장(걸어 나감)'과 '30분 끝(깜빡이며 사라짐)'을 구별하게 한다
+# 최근에 사라진 캐릭터와 그 이유. 화면들이 '입장(걸어 나감)'과 '같은 펜으로 다시 그림(바로 바뀜)'을 구별하게 한다
 GONE_KEEP_MS = 30 * 1000
 recent_gone = {}                     # id → { "why": ..., "at": 진짜 시각(ms) }
 
@@ -130,13 +130,9 @@ def mark_gone(drawing_id, why):
     recent_gone[drawing_id] = {"why": why, "at": time.time() * 1000}
 
 
-def expire_old():
-    """30분이 지난 캐릭터를 지운다. 호출 중이면 [입장] 전까지 남긴다 (12/9). lock 안에서 부른다"""
-    v = vnow()
-    for k in [k for k, d in drawings.items() if v - d["bornAt"] >= LIFE_MS and not d.get("calledAt")]:
-        print("  → %s 30분이 지나 사라짐" % who(drawings[k]))
-        del drawings[k]
-        mark_gone(k, "expire")
+def forget_old_gone():
+    """오래된 '사라진 이유' 기록을 지운다. lock 안에서 부른다.
+    (12/11: 예전 expire_old. 30분이 지난 캐릭터를 지우던 일은 없앴다 → [입장]으로만 나간다)"""
     now = time.time() * 1000
     for k in [k for k, g in recent_gone.items() if now - g["at"] > GONE_KEEP_MS]:
         del recent_gone[k]
@@ -494,7 +490,7 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError:
             since = 0
         with lock:
-            expire_old()
+            forget_old_gone()
             ordered = sorted(drawings.values(), key=lambda d: d["seq"])
             data = {
                 "boot": boot,
@@ -607,7 +603,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not isinstance(sent_at, (int, float)):
             sent_at = int(time.time() * 1000)
         with lock:
-            expire_old()
+            forget_old_gone()
             # 같은 id로 다시 온 것(앱이 응답을 못 받아 다시 보냄)이면 한 번만 넣는다
             if client_id and client_id in drawings:
                 same = drawings[client_id]
