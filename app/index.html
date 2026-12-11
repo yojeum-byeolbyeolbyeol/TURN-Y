@@ -311,10 +311,10 @@
   #queueList .tno { white-space: nowrap; }
   #queueEmpty { color: #888; }
   /* 배경 고르기 (12/11): 작은 미리보기 버튼 4개, 지금 고른 것에 테두리 */
-  #bgRow { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; }
+  #bgRow { display: flex; align-items: center; gap: 5px; margin: 0 0 12px; }
   #bgRow .label { font-size: 16px; font-weight: 700; color: #555; margin-right: 2px; }
   #staffPanel #bgRow button {
-    min-width: 0; width: 60px; height: 48px; padding: 0; border-radius: 10px;
+    min-width: 0; width: 52px; height: 48px; padding: 0; border-radius: 10px;
     border: 1px solid #bbb; background: #fff center / cover no-repeat;
     display: flex; align-items: flex-end; justify-content: center; overflow: hidden;
   }
@@ -412,7 +412,7 @@
   const SOON_W = 0.20;           // 곧 차례 칸 폭 (화면 폭 대비). 칸·돌아다니는 범위·가로 줄 시작점이 모두 이 숫자를 따른다
   document.documentElement.style.setProperty('--soon-k', String(SOON_W));
   // 배경 (12/11): 이름 → app/bg/<이름>.jpg (white는 그림 없음). 서버가 기억하고 /api/state의 bg로 모든 화면에 같게
-  const BACKGROUNDS = [['sea', '바다'], ['meadow', '들판'], ['snow', '눈'], ['white', '흰색']];
+  const BACKGROUNDS = [['sea', '바다'], ['meadow', '들판'], ['snow', '눈'], ['space', '우주'], ['white', '흰색']];
   const BG_DIM = 0.2;            // 배경 위 옅은 흰 막 (0 = 없음, 1 = 하얗게)
   const SOON_DIM = 0.2;          // 곧 차례 칸의 어두운 막 (검정 불투명도)
   document.documentElement.style.setProperty('--bg-dim', String(BG_DIM));

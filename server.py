@@ -39,7 +39,7 @@ API (화면들이 쓴다)
                                called는 /api/state의 called { id: 호출한 시각 }으로 모든 화면에 알린다
   POST   /api/clear            { code? } 전부 삭제 — 이 PC이거나 칠판 코드가 맞을 때만
   POST   /api/settings         { speed, code? } — 시계 속도 (1~120배, 이 PC이거나 칠판 코드). AI 색칠은 .env로만 (12/9)
-                               { bg, code? } — 배경 (sea/meadow/snow/white, 이 PC이거나 칠판 코드, 12/11).
+                               { bg, code? } — 배경 (sea/meadow/snow/space/white, 이 PC이거나 칠판 코드, 12/11).
                                /api/state의 bg로 모든 화면에 알린다. 서버를 켜면 .env의 BG_DEFAULT, 없으면 white
   POST   /api/check            { code? } → { ok } — 관리자 화면: 이 PC이거나 칠판 코드가 맞는지 (12/9)
   POST   /api/colorize         { id, code, image: PNG, label? } → { image, ms, model, text } — AI 색칠
@@ -235,7 +235,7 @@ BOARD_CODE = read_env("BOARD_CODE") or "%04d" % secrets.randbelow(10000)
 BOARD_CODE_FIXED = bool(read_env("BOARD_CODE"))
 ai_enabled = read_env("AI_COLORIZE").lower() != "off"
 # 배경 (12/11): 관리자 화면에서 고르고, 서버가 기억해서 모든 화면에 같게. 그림 파일은 app/bg/<이름>.jpg (git 제외)
-BACKGROUNDS = {"sea": "바다", "meadow": "들판", "snow": "눈", "white": "흰색"}
+BACKGROUNDS = {"sea": "바다", "meadow": "들판", "snow": "눈", "space": "우주", "white": "흰색"}
 background = read_env("BG_DEFAULT").lower()
 if background not in BACKGROUNDS:
     background = "white"
@@ -570,7 +570,7 @@ class Handler(SimpleHTTPRequestHandler):
         global background
         bg = data.get("bg")
         if bg not in BACKGROUNDS:
-            return self.send_error_json(HTTPStatus.BAD_REQUEST, "bg는 sea/meadow/snow/white 중 하나")
+            return self.send_error_json(HTTPStatus.BAD_REQUEST, "bg는 sea/meadow/snow/space/white 중 하나")
         if not self.code_ok(data):
             print("  → 배경 바꾸기 막음 (칠판 코드가 맞지 않음)")
             return self.send_error_json(HTTPStatus.FORBIDDEN, "배경을 바꾸지 못했어요: 칠판 코드가 맞지 않아요. " + CODE_HINT)
@@ -838,7 +838,7 @@ def main():
     print(" 처음 켤 때 'Windows 방화벽' 창이 뜨면 [허용]을 눌러 주세요.")
     print(" 그림은 메모리에만 있어요. 이 창을 닫으면 모두 사라져요.")
     print(" 순번은 1부터 시작해요. 서버를 다시 켜거나, 날짜가 바뀐 뒤 기다리는 아이가 없으면 1부터 다시.")
-    print(" 배경: %s (.env BG_DEFAULT=sea/meadow/snow/white, 없으면 흰색) · 관리자 화면에서 바꿀 수 있어요" % BACKGROUNDS[background])
+    print(" 배경: %s (.env BG_DEFAULT=sea/meadow/snow/space/white, 없으면 흰색) · 관리자 화면에서 바꿀 수 있어요" % BACKGROUNDS[background])
     print(" AI 색칠: %s (.env) · 바꾸려면 .env에 AI_COLORIZE=on 또는 off를 넣고 서버를 다시 켜요" % ai_state())
     print("   Gemini 키 %s · 칠판 코드 %s (%s) · 한도 1분 %d장, 하루 %d장, 펜당 %d번"
           % ("있음" if read_env_key() else "없음 - .env에 넣어 주세요", BOARD_CODE,
