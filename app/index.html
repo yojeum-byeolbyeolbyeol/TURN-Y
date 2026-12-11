@@ -37,14 +37,29 @@
   /* 층 순서 (아래 → 위): 캐릭터 → 바뀌는 중인 그림 → 그리기 → ✓ 버튼들 → 펜 꽂이 → 안내 글 */
   #stage, #ghosts, #checks { position: absolute; inset: 0; pointer-events: none; }
   #stage { isolation: isolate; } /* 캐릭터끼리의 층 순서(z-index)가 그리기 판·✓ 위로 올라가지 않게 */
-  /* 곧 차례 칸 (11/23): 왼쪽 세로 회색 영역. 글자 없음. 폭은 JS의 SOON_W가 정한다. 맨 아래 층이라 위에 그릴 수 있다 */
+  /* 배경 (12/11): 맨 아래 층. 관리자 화면에서 고르고 서버가 기억한다. 화면 가득, 비율 유지·잘라서 채우기.
+     위에 옅은 흰 막(BG_DIM)을 덮어 선·캐릭터가 잘 보이게. 그리기·캐릭터·AI에는 섞이지 않는다 (선 기록만 따로 다시 그림) */
+  #bg {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    right: var(--panel-w);
+    background: #fff center / cover no-repeat;
+    pointer-events: none;
+  }
+  #bg::after { content: ''; position: absolute; inset: 0; background: rgba(255, 255, 255, var(--bg-dim, 0.2)); }
+  /* 곧 차례 칸 (11/23, 12/11): 왼쪽 세로 영역. 글자 없음. 폭은 JS의 SOON_W가 정한다. 배경 바로 위 층이라 위에 그릴 수 있다.
+     회색 대신 살짝 어두운 반투명 막(SOON_DIM) + 흰 경계선 2px → 어떤 배경(흰 배경 포함)에서도 칸이 보인다 */
   #soon {
     position: absolute;
     left: 0;
     top: 0;
     bottom: 0;
     width: calc((100% - var(--panel-w)) * var(--soon-k, 0.2)); /* 캐릭터 화면 폭의 SOON_W (직원 화면은 목록만큼 좁다) */
-    background: #eeeeee;
+    box-sizing: border-box;
+    background: rgba(0, 0, 0, var(--soon-dim, 0.2));
+    border-right: 2px solid #fff;
     pointer-events: none;
   }
   /* 직원 화면 (12/8): 오른쪽에 순번 목록. 캐릭터 화면은 그만큼 좁아진다 */
@@ -295,13 +310,23 @@
   #staffPanel button.icon-btn svg { width: 17px; height: 17px; }
   #queueList .tno { white-space: nowrap; }
   #queueEmpty { color: #888; }
+  /* 배경 고르기 (12/11): 작은 미리보기 버튼 4개, 지금 고른 것에 테두리 */
+  #bgRow { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; }
+  #bgRow .label { font-size: 16px; font-weight: 700; color: #555; margin-right: 2px; }
+  #staffPanel #bgRow button {
+    min-width: 0; width: 60px; height: 48px; padding: 0; border-radius: 10px;
+    border: 1px solid #bbb; background: #fff center / cover no-repeat;
+    display: flex; align-items: flex-end; justify-content: center; overflow: hidden;
+  }
+  #bgRow button span { width: 100%; font-size: 12px; font-weight: 700; color: #333; background: rgba(255, 255, 255, 0.8); line-height: 16px; }
+  #staffPanel #bgRow button.on { outline: 3px solid #1565c0; outline-offset: 1px; }
   #staffPanel .note { font-size: 12px; color: #888; margin: 8px 0 0; }
   body.staff #status { right: calc(var(--panel-w) + 12px); }
   body.staff #portrait { display: none; } /* 직원 화면은 세로로 봐도 된다 (폰) */
   /* 폭 800px보다 좁으면(폰): 캐릭터 화면은 숨기고 목록만 화면 가득 */
   @media (max-width: 799px) {
     body.staff { --panel-w: 100%; }
-    body.staff #stage, body.staff #soon { display: none; }
+    body.staff #stage, body.staff #soon, body.staff #bg { display: none; }
     body.staff #staffPanel { border-left: 0; }
     body.staff #status { left: 12px; right: 12px; max-width: none; text-align: left; z-index: 6; }
   }
@@ -309,6 +334,7 @@
 </head>
 <body>
 
+<div id="bg"></div>
 <div id="soon"></div>
 <div id="stage"></div>
 <div id="ghosts"></div>
@@ -321,6 +347,7 @@
 <div id="previewBadge" hidden></div>
 <aside id="staffPanel" hidden aria-label="관리자 화면">
   <p id="staffError" hidden></p>
+  <div id="bgRow" role="group" aria-label="배경"><span class="label">배경</span></div>
   <h2>순번 목록 <span id="queueCount"></span></h2>
   <ol id="queueList"></ol>
   <p id="queueEmpty">기다리는 아이가 없어요</p>
@@ -384,6 +411,12 @@
   const BADGE_IN = 0.25;         // 배지 높이의 이만큼만 캐릭터 안으로 들어온다 (그림과 거의 안 겹치게)
   const SOON_W = 0.20;           // 곧 차례 칸 폭 (화면 폭 대비). 칸·돌아다니는 범위·가로 줄 시작점이 모두 이 숫자를 따른다
   document.documentElement.style.setProperty('--soon-k', String(SOON_W));
+  // 배경 (12/11): 이름 → app/bg/<이름>.jpg (white는 그림 없음). 서버가 기억하고 /api/state의 bg로 모든 화면에 같게
+  const BACKGROUNDS = [['sea', '바다'], ['meadow', '들판'], ['snow', '눈'], ['white', '흰색']];
+  const BG_DIM = 0.2;            // 배경 위 옅은 흰 막 (0 = 없음, 1 = 하얗게)
+  const SOON_DIM = 0.2;          // 곧 차례 칸의 어두운 막 (검정 불투명도)
+  document.documentElement.style.setProperty('--bg-dim', String(BG_DIM));
+  document.documentElement.style.setProperty('--soon-dim', String(SOON_DIM));
   // 단계 (시간): 0 작게·자유 / 1 보통·줄 근처 / 2 크게·위쪽 가로 줄
   // 곧 차례 칸은 시간과 상관없이 모든 대기자 중 순번이 빠른 SOON_CAP명 (12/8)
   const NEAR_LINE_FY = 0.35;     // 10~20분: 화면 위쪽 35% 안에서만 왔다갔다 (줄 근처)
@@ -1785,6 +1818,32 @@
   // 관리자 화면 칠판 코드: 주소의 ?code=, 없으면 이 브라우저에 기억해 둔 코드 (12/9)
   const STAFF_CODE = BOARD_CODE || (() => { try { return localStorage.getItem(CODE_KEY) || ''; } catch (e) { return ''; } })();
   const staffCode = () => STAFF_CODE;
+  // 배경 깔기 (12/11): 칠판·관리자 화면 같이. 그리기 판(#pad)과 캐릭터 그림에는 들어가지 않는다
+  let currentBg = null;
+  function bgUrl(name) { return name === 'white' ? 'none' : `url("bg/${name}.jpg")`; }
+  function applyBg(name) {
+    if (!BACKGROUNDS.some(([n]) => n === name) || name === currentBg) return;
+    currentBg = name;
+    $('bg').style.backgroundImage = bgUrl(name);
+    for (const b of document.querySelectorAll('#bgRow button')) b.classList.toggle('on', b.dataset.bg === name);
+  }
+  // 관리자 화면: 배경 미리보기 버튼 4개. 바꾸기는 호출·입장처럼 이 PC이거나 칠판 코드가 맞을 때만
+  if (isStaff) {
+    for (const [name, label] of BACKGROUNDS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.bg = name;
+      b.setAttribute('aria-label', '배경 ' + label);
+      b.style.backgroundImage = bgUrl(name);
+      b.innerHTML = `<span>${label}</span>`;
+      b.addEventListener('click', async () => {
+        const { ok } = await staffSend('/api/settings', 'POST', { bg: name }, '배경을 바꾸지 못했어요');
+        if (ok) applyBg(name);
+      });
+      $('bgRow').appendChild(b);
+    }
+  }
+
   const STAFF_CODE_HINT = '관리자 화면은 서버 PC에서 localhost로 열거나, 주소 끝에 ?code=칠판코드를 붙여 주세요';
   function showStaffError(text) {
     $('staffError').textContent = text || '';
@@ -2000,6 +2059,7 @@
       knownIds = new Set(st.ids);
       if (Array.isArray(st.bells)) serverBells = st.bells; // 사용 중인 펜 (다른 화면에서 그린 캐릭터도)
       serverAi = st.ai === true;                           // AI 색칠 켜짐/꺼짐 (서버가 정함)
+      if (typeof st.bg === 'string') applyBg(st.bg);       // 배경 (서버가 기억, 12/11)
       if (!firstPenPicked && !isStaff) {
         // 칠판을 열 때 1번 대신 가장 작은 빈 펜 (12/6). 이미 그리기 시작한 그림이 있으면 그대로 둔다
         firstPenPicked = true;

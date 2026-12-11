@@ -39,6 +39,8 @@ API (화면들이 쓴다)
                                called는 /api/state의 called { id: 호출한 시각 }으로 모든 화면에 알린다
   POST   /api/clear            { code? } 전부 삭제 — 이 PC이거나 칠판 코드가 맞을 때만
   POST   /api/settings         { speed, code? } — 시계 속도 (1~120배, 이 PC이거나 칠판 코드). AI 색칠은 .env로만 (12/9)
+                               { bg, code? } — 배경 (sea/meadow/snow/white, 이 PC이거나 칠판 코드, 12/11).
+                               /api/state의 bg로 모든 화면에 알린다. 서버를 켜면 .env의 BG_DEFAULT, 없으면 white
   POST   /api/check            { code? } → { ok } — 관리자 화면: 이 PC이거나 칠판 코드가 맞는지 (12/9)
   POST   /api/colorize         { id, code, image: PNG, label? } → { image, ms, model, text } — AI 색칠
                                칠판 코드 + 그림당 한 번 + 1분·하루 한도. 이 PC의 시험 페이지는 code·id 없이도 됨
@@ -232,6 +234,11 @@ def read_env_key():
 BOARD_CODE = read_env("BOARD_CODE") or "%04d" % secrets.randbelow(10000)
 BOARD_CODE_FIXED = bool(read_env("BOARD_CODE"))
 ai_enabled = read_env("AI_COLORIZE").lower() != "off"
+# 배경 (12/11): 관리자 화면에서 고르고, 서버가 기억해서 모든 화면에 같게. 그림 파일은 app/bg/<이름>.jpg (git 제외)
+BACKGROUNDS = {"sea": "바다", "meadow": "들판", "snow": "눈", "white": "흰색"}
+background = read_env("BG_DEFAULT").lower()
+if background not in BACKGROUNDS:
+    background = "white"
 
 colorize_times = []                  # 최근 1분 동안 보낸 시각들 (lock 안에서)
 colorize_day = {"date": "", "count": 0}
@@ -409,6 +416,7 @@ class Handler(SimpleHTTPRequestHandler):
         ".css": "text/css; charset=utf-8",
         ".json": "application/json; charset=utf-8",
         ".png": "image/png",
+        ".jpg": "image/jpeg",
         ".svg": "image/svg+xml",
         "": "application/octet-stream",
     }
@@ -494,6 +502,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "vnow": vnow(),
                 "speed": speed,
                 "ai": ai_enabled,  # AI 색칠 켜짐/꺼짐 (12/5)
+                "bg": background,  # 배경 (12/11)
                 "ids": [d["id"] for d in ordered],
                 "items": [d for d in ordered if d["seq"] > since],
                 "gone": {k: g["why"] for k, g in recent_gone.items()},
@@ -538,6 +547,8 @@ class Handler(SimpleHTTPRequestHandler):
             if isinstance(data, dict) and "ai" in data:
                 # AI 색칠은 화면에서 바꾸지 않는다 (12/9)
                 return self.send_error_json(HTTPStatus.BAD_REQUEST, "AI 색칠은 .env의 AI_COLORIZE로 정해요 (서버를 다시 켜면 적용)")
+            if isinstance(data, dict) and "bg" in data:
+                return self.set_background(data)
             new_speed = data.get("speed") if isinstance(data, dict) else None
             if isinstance(new_speed, bool) or not isinstance(new_speed, (int, float)) or not 1 <= new_speed <= SPEED_MAX:
                 return self.send_error_json(HTTPStatus.BAD_REQUEST, "speed는 1~%d" % SPEED_MAX)
@@ -553,6 +564,22 @@ class Handler(SimpleHTTPRequestHandler):
                 print("  → %s" % speed_text())
             return self.send_json({"speed": new_speed})
         self.send_error_json(HTTPStatus.NOT_FOUND, "없는 주소")
+
+    def set_background(self, data):
+        """배경 바꾸기 (12/11). 호출·입장처럼 이 PC이거나 칠판 코드가 맞을 때만"""
+        global background
+        bg = data.get("bg")
+        if bg not in BACKGROUNDS:
+            return self.send_error_json(HTTPStatus.BAD_REQUEST, "bg는 sea/meadow/snow/white 중 하나")
+        if not self.code_ok(data):
+            print("  → 배경 바꾸기 막음 (칠판 코드가 맞지 않음)")
+            return self.send_error_json(HTTPStatus.FORBIDDEN, "배경을 바꾸지 못했어요: 칠판 코드가 맞지 않아요. " + CODE_HINT)
+        with lock:
+            changed = bg != background
+            background = bg
+        if changed:
+            print("  → 배경: %s" % BACKGROUNDS[bg])
+        return self.send_json({"bg": bg})
 
     def api_add(self):
         global seq, next_ticket
@@ -811,6 +838,7 @@ def main():
     print(" 처음 켤 때 'Windows 방화벽' 창이 뜨면 [허용]을 눌러 주세요.")
     print(" 그림은 메모리에만 있어요. 이 창을 닫으면 모두 사라져요.")
     print(" 순번은 1부터 시작해요. 서버를 다시 켜거나, 날짜가 바뀐 뒤 기다리는 아이가 없으면 1부터 다시.")
+    print(" 배경: %s (.env BG_DEFAULT=sea/meadow/snow/white, 없으면 흰색) · 관리자 화면에서 바꿀 수 있어요" % BACKGROUNDS[background])
     print(" AI 색칠: %s (.env) · 바꾸려면 .env에 AI_COLORIZE=on 또는 off를 넣고 서버를 다시 켜요" % ai_state())
     print("   Gemini 키 %s · 칠판 코드 %s (%s) · 한도 1분 %d장, 하루 %d장, 펜당 %d번"
           % ("있음" if read_env_key() else "없음 - .env에 넣어 주세요", BOARD_CODE,
